@@ -113,7 +113,8 @@ function api_set_preference {
   local pref_visible="${3:-true}"
   local payload set_preference_response rc
   payload=$(jq -n --arg n "$pref_name" --arg v "$pref_value" --arg vis "$pref_visible" '[{name:$n, value:$v, visible:$vis}]')
-  set_preference_response=$(call_api "/preferences" "$CP_API_JWT_ADMIN" "$payload")
+  # || true: under set -e, a failing call_api would otherwise exit here, skipping the error echo below.
+  set_preference_response=$(call_api "/preferences" "$CP_API_JWT_ADMIN" "$payload") || true
   rc=$?
   [ $rc -ne 0 ] && echo "ERROR: Failed to set preference '$pref_name': $set_preference_response"
   return $rc

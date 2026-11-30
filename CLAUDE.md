@@ -330,9 +330,11 @@ JSON-encoded):
 
 1. `WaitForApi` → `wait-for-api.sh` — polls until the Cloud Pipeline REST API is up
 2. `ConfigureRunIdSeed` → `configure-run-id-seed.sh` — `kubectl exec`s into the `cp-api-db` pod and runs
-   `ALTER SEQUENCE pipeline.S_PIPELINE_RUN RESTART WITH <n>` where `<n>` is `data.CP_POST_DEPLOY_RUN_ID_SEED_NUMBER`;
-   no-ops when that value is empty (default) — lets operators avoid run-ID collisions between separate
-   Cloud Pipeline deployments that share a VPC/region
+   `ALTER SEQUENCE pipeline.S_PIPELINE_RUN RESTART WITH <n>` where `<n>` is `data.CP_POST_DEPLOY_RUN_ID_SEED_NUMBER`,
+   against the database named by `PSG_DB` from `cp-config-global` (patched in from `apiSrv.db.db` by cp-api-srv's
+   pre-install hook — the pod's own `POSTGRES_DB` env var is always the hardcoded bootstrap superuser db, not the
+   app database); no-ops when the seed value is empty (default) — lets operators avoid run-ID collisions between
+   separate Cloud Pipeline deployments that share a VPC/region
 3. `RegisterDockerTools` → `register-docker-tools.sh` — pushes/registers Docker images from
    `hooks/post-deploy/assets/dockers-manifest/`; filtered by `data.CP_TOOLS_JSON`
 4. `ApplyPreferences` → `apply-preferences.sh` — uploads system preferences to the API; loads from

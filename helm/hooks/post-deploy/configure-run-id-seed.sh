@@ -23,9 +23,15 @@ if ! [[ "$SEED" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-for cmd in kubectl; do
+for cmd in kubectl jq; do
   command -v "$cmd" >/dev/null || { echo "ERROR: $cmd required but not installed"; exit 1; }
 done
+
+echo "Loading config from cp-config-global (ns=$NAMESPACE)..."
+CP_CONFIG_GLOBAL_JSON=$(kubectl get configmap cp-config-global -n "$NAMESPACE" -o json)
+# PSG_DB is patched in by cp-api-srv's pre-install hook from apiSrv.db.db -- the cp-api-db pod's own
+# POSTGRES_DB env var is always the hardcoded bootstrap superuser db ("postgres"), not this one.
+DB_NAME=$(echo "$CP_CONFIG_GLOBAL_JSON" | jq -r '.data.PSG_DB // "pipeline"')
 
 DB_LABEL="cloud-pipeline/cp-api-db"
 _db_pod=$(kubectl get pods -n "$NAMESPACE" -l "${DB_LABEL}=true" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
@@ -34,14 +40,7 @@ if [ -z "$_db_pod" ]; then
   exit 1
 fi
 
-_db_name=$(kubectl get pod "$_db_pod" -n "$NAMESPACE" -o jsonpath="{.spec.containers[0].env[?(@.name=='POSTGRES_DB')].value}")
-_db_user=$(kubectl get pod "$_db_pod" -n "$NAMESPACE" -o jsonpath="{.spec.containers[0].env[?(@.name=='POSTGRES_USER')].value}")
-if [ -z "$_db_name" ] || [ -z "$_db_user" ]; then
-  echo "ERROR: could not read POSTGRES_DB/POSTGRES_USER from pod ${_db_pod}"
-  exit 1
-fi
-
-echo "configure-run-id-seed: setting pipeline.S_PIPELINE_RUN to restart at ${SEED} (pod=${_db_pod}, db=${_db_name})"
+echo "configure-run-id-seed: setting pipeline.S_PIPELINE_RUN to restart at ${SEED} (pod=${_db_pod}, db=${DB_NAME})"
 kubectl exec -n "$NAMESPACE" "$_db_pod" -- su - postgres -c \
-  "psql -U '${_db_user}' -d '${_db_name}' -v ON_ERROR_STOP=1 -c \"ALTER SEQUENCE pipeline.S_PIPELINE_RUN RESTART WITH ${SEED};\""
+  "psql -U postgres -d '${DB_NAME}' -v ON_ERROR_STOP=1 -c \"ALTER SEQUENCE pipeline.S_PIPELINE_RUN RESTART WITH ${SEED};\""
 echo "configure-run-id-seed: done."
