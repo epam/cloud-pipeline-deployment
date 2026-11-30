@@ -358,23 +358,29 @@ vars (a string key ending in `_SPEC` is read from a file path and base64-encoded
 JSON-encoded):
 
 1. `WaitForApi` → `wait-for-api.sh` — polls until the Cloud Pipeline REST API is up
-2. `RegisterDockerTools` → `register-docker-tools.sh` — pushes/registers Docker images from
+2. `ConfigureRunIdSeed` → `configure-run-id-seed.sh` — `kubectl exec`s into the `cp-api-db` pod and runs
+   `ALTER SEQUENCE pipeline.S_PIPELINE_RUN RESTART WITH <n>` where `<n>` is `data.CP_POST_DEPLOY_RUN_ID_SEED_NUMBER`,
+   against the database named by `PSG_DB` from `cp-config-global` (patched in from `apiSrv.db.db` by cp-api-srv's
+   pre-install hook — the pod's own `POSTGRES_DB` env var is always the hardcoded bootstrap superuser db, not the
+   app database); no-ops when the seed value is empty (default) — lets operators avoid run-ID collisions between
+   separate Cloud Pipeline deployments that share a VPC/region
+3. `RegisterDockerTools` → `register-docker-tools.sh` — pushes/registers Docker images from
    `hooks/post-deploy/assets/dockers-manifest/`; filtered by `data.CP_TOOLS_JSON`
-3. `ApplyPreferences` → `apply-preferences.sh` — uploads system preferences to the API; loads from
+4. `ApplyPreferences` → `apply-preferences.sh` — uploads system preferences to the API; loads from
    `hooks/post-deploy/assets/preferences/*.json` (defaults, split by topic: base, cluster, commit, data, etc.),
    then optionally from `data.CP_SYSTEM_PREFERENCE_CONFIG` (file or dir, wins on conflict); also sets computed
    prefs like `base.cloud.data.distribution.url`
-4. `ApplyClusterNetworksConfig` → `apply-cluster-networks-config.sh` — posts `data.CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC`
+5. `ApplyClusterNetworksConfig` → `apply-cluster-networks-config.sh` — posts `data.CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC`
    as the `cluster.networks.config` API preference
-5. `RegisterAdditionalCloudRegions` → `register-additional-cloud-regions.sh` — registers any additional AWS
+6. `RegisterAdditionalCloudRegions` → `register-additional-cloud-regions.sh` — registers any additional AWS
    regions from `data.CP_POST_DEPLOY_ADDITIONAL_CLOUD_REGIONS_SPEC`
-6. `StorageLifecycleRegionsConfiguration` → `configure-storage-lifecycle-regions.sh` — registers storage-lifecycle
+7. `StorageLifecycleRegionsConfiguration` → `configure-storage-lifecycle-regions.sh` — registers storage-lifecycle
    region configs from `data.CP_POST_DEPLOY_SLS_REGIONS_SPEC` (relevant when `storageLifecycle.enabled`)
-7. `RegisterDemoPipelines` → `register-demo-pipelines.sh` — registers pipelines from
+8. `RegisterDemoPipelines` → `register-demo-pipelines.sh` — registers pipelines from
    `hooks/post-deploy/assets/pipe-demo/` (only when `git.enabled: true`)
-8. `RegisterEmailTemplates` → `register-email-templates.sh` — registers email templates from
+9. `RegisterEmailTemplates` → `register-email-templates.sh` — registers email templates from
    `hooks/post-deploy/assets/email-templates/`; filtered by `data.CP_POST_DEPLOY_EMAIL_NOTIFICATIONS_SPEC.enableOnly`
-9. `RestartApiServer` → `restart-cp-api-srv.sh` — restarts cp-api-srv so applied preferences take effect
+10. `RestartApiServer` → `restart-cp-api-srv.sh` — restarts cp-api-srv so applied preferences take effect
 
 All scripts source `hooks/post-deploy/utils/cloud-pipeline-utils.sh` for shared API helpers.
 
@@ -424,7 +430,8 @@ the full manifest directory is the superset.
   are patched into `cp-config-global` alongside the computed `CP_TP_INTERNAL_HOST`/`CP_TP_INTERNAL_PORT`
 - `postDeploy.hooks` — Ordered list of `{name, enable, data}` post-deploy hooks (see
   [Hooks overview](#hooks-overview) above); `name` maps to a script via `hooks/post-deploy/hooks.yaml`. Notable
-  `data` keys: `ApplyClusterNetworksConfig.data.CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC` (AMI IDs, subnets,
+  `data` keys: `ConfigureRunIdSeed.data.CP_POST_DEPLOY_RUN_ID_SEED_NUMBER` (next value for the
+  `pipeline.S_PIPELINE_RUN` sequence; empty = skip), `ApplyClusterNetworksConfig.data.CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC` (AMI IDs, subnets,
   security groups for worker node pools), `RegisterAdditionalCloudRegions.data.CP_POST_DEPLOY_ADDITIONAL_CLOUD_REGIONS_SPEC`
   (list of additional AWS regions, same fields as `apiSrv.cloudRegion` plus required `regionId`),
   `RegisterDockerTools.data.CP_TOOLS_JSON` (list of tool images to register), `ApplyPreferences.data.CP_SYSTEM_PREFERENCE_CONFIG`
