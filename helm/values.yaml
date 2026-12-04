@@ -229,7 +229,7 @@ postDeploy:
         #         platform: linux     # linux (default) | windows
         #         instance_mask: "*"  # Instance type glob, e.g. "p*" for GPU
         #         init_script: ""
-        #     securityGroupIds: []
+        #     security_group_ids: []
         #     proxies: [{name: "dns_proxy_post", path: "10.96.0.10"}]
         #     swap: [{name: "swap_ratio", path: "0.01"}]
 
