@@ -20,10 +20,7 @@ spec:
       cloud-pipeline/cp-storage-async-task-service: "true"
   replicas: 1
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 1
-      maxUnavailable: 0
+    type: Recreate
   template:
     metadata:
       annotations:
