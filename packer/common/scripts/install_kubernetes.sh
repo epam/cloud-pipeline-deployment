@@ -118,26 +118,63 @@ fi
 
 CP_STORAGE_MOUNTED=0
 CP_STORAGE_TYPE="${CP_STORAGE_TYPE:-efs}"
-if [ "${CP_STORAGE_TYPE}" == "efs" ]; then
-  if [ -n "${CP_STORAGE_ID:-}" ]; then
-    mount -t efs -o tls "${CP_STORAGE_ID}:/" /opt
-    echo "EFS ${CP_STORAGE_ID} mounted at /opt"
-    if ! grep -q "${CP_STORAGE_ID}" /etc/fstab; then
-      echo "${CP_STORAGE_ID}:/ /opt efs _netdev,tls 0 0" >> /etc/fstab
+_CP_STORAGE_MOUNT_TIMEOUT="${CP_STORAGE_MOUNT_TIMEOUT:-300}"
+_CP_STORAGE_MOUNT_POLL_INTERVAL=10
+_CP_STORAGE_MOUNT_ITERATIONS=$(( _CP_STORAGE_MOUNT_TIMEOUT / _CP_STORAGE_MOUNT_POLL_INTERVAL ))
+
+# Mount can fail on first boot if DNS/networking for the filesystem endpoint isn't fully
+# up yet, even though network-online.target has already been reached. Retry for a while
+# before giving up, and never let a failed mount take down the rest of first-boot.
+_cp_mount_with_retry() {
+  local _desc="$1"; shift
+  local _i
+  for _i in $(seq 1 "$_CP_STORAGE_MOUNT_ITERATIONS"); do
+    if mount "$@" 2>&1; then
+      return 0
     fi
-    CP_STORAGE_MOUNTED=1
+    echo "WARNING: ${_desc} mount attempt ${_i}/${_CP_STORAGE_MOUNT_ITERATIONS} failed, retrying in ${_CP_STORAGE_MOUNT_POLL_INTERVAL}s..." >&2
+    sleep "$_CP_STORAGE_MOUNT_POLL_INTERVAL"
+  done
+  return 1
+}
+
+if mountpoint -q /opt; then
+  echo "/opt is already mounted, skipping mount (re-run of first-boot script?)"
+  CP_STORAGE_MOUNTED=1
+elif [ "${CP_STORAGE_TYPE}" == "efs" ]; then
+  if [ -n "${CP_STORAGE_ID:-}" ]; then
+    echo "Waiting up to ${_CP_STORAGE_MOUNT_TIMEOUT}s for EFS ${CP_STORAGE_ID} to become mountable at /opt..."
+    if _cp_mount_with_retry "EFS ${CP_STORAGE_ID}" -t efs -o tls "${CP_STORAGE_ID}:/" /opt; then
+      echo "EFS ${CP_STORAGE_ID} mounted at /opt"
+      if ! grep -q "${CP_STORAGE_ID}" /etc/fstab; then
+        echo "${CP_STORAGE_ID}:/ /opt efs _netdev,tls 0 0" >> /etc/fstab
+      fi
+      CP_STORAGE_MOUNTED=1
+    else
+      echo "ERROR: failed to mount EFS ${CP_STORAGE_ID} at /opt after ${_CP_STORAGE_MOUNT_TIMEOUT}s — continuing WITHOUT shared storage." >&2
+      echo "  Kubernetes install/init will proceed, but join credentials and kubeconfig will not be published to EFS," >&2
+      echo "  so application-nodes will not be able to auto-join. Investigate the mount manually, then re-run:" >&2
+      echo "  sudo /usr/local/bin/k8s-first-boot.sh" >&2
+    fi
   else
     echo "CP_STORAGE_ID not set; skipping core EFS mount"
   fi
 elif [ "${CP_STORAGE_TYPE}" == "lustre" ]; then
   if [ -n "${CP_STORAGE_LUSTRE_DNS}" ] && [ -n "${CP_STORAGE_LUSTRE_MOUNT}" ]; then
     _lustre_mount_url="${CP_STORAGE_LUSTRE_DNS}@tcp:/${CP_STORAGE_LUSTRE_MOUNT}"
-    mount -t lustre "$_lustre_mount_url" /opt -o defaults,noatime,flock,_netdev
-    echo "Lustre ${_lustre_mount_url} mounted at /opt"
-    if ! grep -q "${_lustre_mount_url}" /etc/fstab; then
-      echo "${_lustre_mount_url} /opt lustre defaults,noatime,flock,_netdev 0 0" >> /etc/fstab
+    echo "Waiting up to ${_CP_STORAGE_MOUNT_TIMEOUT}s for Lustre ${_lustre_mount_url} to become mountable at /opt..."
+    if _cp_mount_with_retry "Lustre ${_lustre_mount_url}" -t lustre "$_lustre_mount_url" /opt -o defaults,noatime,flock,_netdev; then
+      echo "Lustre ${_lustre_mount_url} mounted at /opt"
+      if ! grep -q "${_lustre_mount_url}" /etc/fstab; then
+        echo "${_lustre_mount_url} /opt lustre defaults,noatime,flock,_netdev 0 0" >> /etc/fstab
+      fi
+      CP_STORAGE_MOUNTED=1
+    else
+      echo "ERROR: failed to mount Lustre ${_lustre_mount_url} at /opt after ${_CP_STORAGE_MOUNT_TIMEOUT}s — continuing WITHOUT shared storage." >&2
+      echo "  Kubernetes install/init will proceed, but join credentials and kubeconfig will not be published to the shared filesystem," >&2
+      echo "  so application-nodes will not be able to auto-join. Investigate the mount manually, then re-run:" >&2
+      echo "  sudo /usr/local/bin/k8s-first-boot.sh" >&2
     fi
-    CP_STORAGE_MOUNTED=1
   else
     echo "CP_STORAGE_LUSTRE_DNS and/or CP_STORAGE_LUSTRE_MOUNT not set; skipping core Lustre mount"
   fi
