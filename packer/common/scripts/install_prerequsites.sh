@@ -12,7 +12,8 @@ yum install -y \
             iproute-tc \
             iptables \
             openssl \
-            tar 
+            tar \
+            amazon-cloudwatch-agent
             
 wget -q "https://cloud-pipeline-oss-builds.s3.amazonaws.com/tools/jq/jq-1.6/jq-linux64" -O /usr/bin/jq
 chmod +x /usr/bin/jq
