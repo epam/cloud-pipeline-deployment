@@ -64,7 +64,8 @@ helm dependency update helm/cloud-pipeline/cp-idp
 
 - **`application_node`** — the cluster-node AMI (what the rest of this doc means by "the AMI"). Pre-installs:
   Docker 20.10.24, Helm v3.3.4, Helmfile v1.4.1, helm-diff v3.4.2, jq, amazon-efs-utils, lustre-client,
-  kubeadm/kubelet v1.15.4. Pre-loaded Docker images: Calico v3.14.1, Flannel v0.26.4, kube-proxy v1.15.4,
+  kubeadm/kubelet v1.15.4, the Amazon CloudWatch agent package (installed in `common/scripts/install_prerequsites.sh`;
+  package only — no agent config is applied at build time). Pre-loaded Docker images: Calico v3.14.1, Flannel v0.26.4, kube-proxy v1.15.4,
   pause:3.1. kube-apiserver port range is patched to `80-32767`. Also configures `dnf-automatic`
   (`common/scripts/install_security_patches.sh`) to unattended-install OS security patches on a schedule,
   excluding `kube*`, `docker*`, `container*`, `runc*` packages so the pinned k8s/container-runtime stack is
@@ -87,7 +88,9 @@ helm dependency update helm/cloud-pipeline/cp-idp
   Record the resulting AMI ID — it is needed in the EC2 launch configuration for all cluster nodes.
 
 - **`worker_node`** — separate CPU/GPU AMIs for the compute instances Cloud Pipeline launches dynamically to
-  run pipeline jobs (unrelated to the k8s cluster nodes above).
+  run pipeline jobs (unrelated to the k8s cluster nodes above). Both `cpu/install-deps.sh` and
+  `gpu/install-deps.sh` also pre-install the Amazon CloudWatch agent package (same as `application_node`;
+  package only, no agent config).
 
   ```bash
   cd packer/aws/worker_node

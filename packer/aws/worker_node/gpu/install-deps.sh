@@ -35,6 +35,7 @@ fi
 yum install -y nc
 yum install -y iproute-tc
 yum install -y iptables-legacy
+yum install -y amazon-cloudwatch-agent
 update-alternatives --set iptables /usr/sbin/iptables-legacy
 
 # btrfs-progs package is not avaialble in 2023+
