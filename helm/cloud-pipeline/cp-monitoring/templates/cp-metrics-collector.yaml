@@ -1,13 +1,6 @@
 {{- if .Values.metricsCollector.enabled }}
 {{- $namespace := include "lib.application.namespace" . }}
 {{- $collector := .Values.metricsCollector }}
-{{- $index := $collector.index | default "" | toString }}
-{{- if and .Values.heapster.enabled (or (eq $index "") (eq $index "heapster")) }}
-{{- fail "monitoring.heapster.enabled and monitoring.metricsCollector.enabled would both write into the heapster-* indices, and the API would average them: set monitoring.metricsCollector.index to another name (e.g. cp-metrics-collector) to compare the two, or disable heapster" }}
-{{- end }}
-{{- if hasPrefix "heapster-" $index }}
-{{- fail "monitoring.metricsCollector.index must not start with heapster-: the API takes such an index for a day of heapster's and cannot parse its date" }}
-{{- end }}
 {{- $imageRef := "" -}}
 {{- if hasPrefix "sha256:" $collector.image.tag -}}
 {{- $imageRef = printf "%s@%s" $collector.image.repository $collector.image.tag -}}
@@ -99,8 +92,6 @@ spec:
               value: "http://{{ .Values.heapster.elk.service.name }}.{{ $namespace }}.svc.cluster.local:{{ .Values.heapster.elk.service.port.internal }}"
             - name: CP_METRICS_COLLECTOR_RESOLUTION
               value: {{ $collector.metricResolution | quote }}
-            - name: CP_METRICS_COLLECTOR_INDEX
-              value: {{ $index | quote }}
           ports:
             - containerPort: 8082
               name: healthz

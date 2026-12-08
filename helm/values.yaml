@@ -133,13 +133,10 @@ notifier:
 
 monitoring:
   enabled: true
-  # cp-metrics-collector writes the node and run metrics in heapster's place. heapster is retired; enable it only to
-  # run it beside the collector, with metricsCollector.index set to another name (e.g. cp-metrics-collector).
-  heapster:
-    enabled: false
+  # cp-metrics-collector writes the node and run metrics, which heapster wrote before (heapster is removed), into
+  # cp-heapster-elk. Needs Cloud Pipeline 0.26 or later, or 0.16: its image does not exist for the versions between.
   metricsCollector:
     enabled: true
-    # index: cp-metrics-collector
   nodeLogger:
     enabled: true
   nodeReporter:
