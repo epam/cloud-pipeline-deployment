@@ -128,7 +128,7 @@ notifier:
 
 monitoring:
   enabled: ${enable_monitoring}
-  heapster:
+  metricsCollector:
     enabled: true
   nodeLogger:
     enabled: true

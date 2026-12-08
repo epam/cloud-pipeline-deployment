@@ -286,15 +286,16 @@ notifier:
 
 ### `monitoring`
 
-Heapster, node logger/reporter, and vm-monitor (`cp-monitoring`).
+The metrics collector and its Elasticsearch, node logger/reporter, and vm-monitor (`cp-monitoring`).
 
 ```yaml
 monitoring:
   enabled: true
   heapster:
-    enabled: true
     elk:
       dataHostPath: /opt/heapster-elk/data
+  metricsCollector:
+    enabled: true
   nodeLogger:
     enabled: true
   nodeReporter:
@@ -302,6 +303,31 @@ monitoring:
   vmMonitor:
     enabled: true
     logsHostPath: /opt/vm-monitor/logs
+```
+
+`cp-metrics-collector` writes the node and run metrics, in place of heapster, which is removed. It reads each
+kubelet's `/stats/summary` and `/metrics/cadvisor` and writes heapster's documents into the `heapster-YYYY.MM.dd`
+indices of `cp-heapster-elk`, for Kubernetes 1.15 and current releases; the API, the monitors and the deployment
+autoscaler read them unchanged. Its image is `metrics-collector-<buildVersion>`, built for Cloud Pipeline 0.26 and
+later, and for 0.16. `cp-heapster-elk` runs with it or with `cp-monitoring-srv`, which writes the GPU stats there. It runs on the node labelled `cloud-pipeline/cp-heapster=true`, as heapster did. vm-monitor gets its list of
+deployments to check from `vmMonitor.deploymentNames` in the chart (`CP_VM_MONITOR_DEPLOY_NAMES`), with
+`cp-heapster-elk` and `cp-metrics-collector` added when they run: its built-in list still names `cp-heapster`.
+
+**Upgrading a deployment that runs heapster.** `helmfile apply` deletes the `cp-heapster` deployment and service and
+starts `cp-metrics-collector`, which writes into the same indices. Its first batch has no rates yet, so the CPU and
+network charts miss about one minute.
+`monitoring.heapster.enabled` and the other `heapster` keys but `elk` are no longer read; the validation warns while a
+values file still sets them; a values file with `heapster.enabled: false`, which switched the metrics off, now gets
+the collector unless it sets `metricsCollector.enabled: false`. `CP_HEAPSTER_INTERNAL_HOST` and `_PORT` stay in
+`cp-config-global`, unused.
+
+To compare the two on the running deployment before upgrading (namespace `default` only: the specs name it), follow
+[Replace heapster with cp-metrics-collector](https://github.com/epam/cloud-pipeline/blob/develop/docs/md/operation/migrate_heapster_to_metrics_collector.md)
+up to its step 4. Then remove everything it applied, which the chart creates again under the same names, and the
+comparison indices (its step 6):
+
+```bash
+kubectl delete -f dpl-beside.yaml -f cp-metrics-collector-sa.yaml
 ```
 
 ### `storageLifecycle`
