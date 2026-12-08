@@ -65,7 +65,18 @@ helm dependency update helm/cloud-pipeline/cp-idp
 - **`application_node`** — the cluster-node AMI (what the rest of this doc means by "the AMI"). Pre-installs:
   Docker 20.10.24, Helm v3.3.4, Helmfile v1.4.1, helm-diff v3.4.2, jq, amazon-efs-utils, lustre-client,
   kubeadm/kubelet v1.15.4. Pre-loaded Docker images: Calico v3.14.1, Flannel v0.26.4, kube-proxy v1.15.4,
-  pause:3.1. kube-apiserver port range is patched to `80-32767`.
+  pause:3.1. kube-apiserver port range is patched to `80-32767`. Also configures `dnf-automatic`
+  (`common/scripts/install_security_patches.sh`) to unattended-install OS security patches on a schedule,
+  excluding `kube*`, `docker*`, `container*`, `runc*` packages so the pinned k8s/container-runtime stack is
+  never touched. Schedule defaults to weekly (Sunday 09:00 UTC), set at build time via the
+  `security_patch_schedule` packer variable (a systemd `OnCalendar` expression). To change the schedule on an
+  already-running instance without rebuilding the AMI, edit
+  `/etc/systemd/system/dnf-automatic.timer.d/override.conf` and run `systemctl daemon-reload`.
+  AL2023's `dnf-automatic` has no native reboot-after-update support (predates upstream dnf 4.15.0), so
+  `smart-restart` is installed alongside it: it detects whether an applied update actually needs a reboot and
+  (via a `dnf-automatic.service.d` drop-in) hands off to `common/scripts/reboot/reboot.sh`, which runs the
+  node-role-specific scripts under `pre_reboot_scripts/` (symlinked in by terraform; see
+  `infra/terraform/modules/cp-cluster/pre-reboot-scripts-sync.tf`) before rebooting.
 
   ```bash
   cd packer/aws/application_node
@@ -211,6 +222,35 @@ separately or seeded automatically when `idp.enabled: true`).
 
 ---
 
+## Prerequisite: cluster SSH key secret
+
+A separate, non-PKI secret: `cp-cluster-ssh-key` (keys `deploy.key` / `deploy.pub`), mounted read-only by `cp-api-srv`
+at `/etc/cp_ssh` (see `cp-api-srv/values.yaml`'s `CP_PREF_CLUSTER_SSH_KEY_PATH` / `CP_PREF_COMMIT_DEPLOY_KEY`). It's
+the key pair `cp-api-srv` uses to SSH into dynamically launched worker/run nodes, and for the run "commit" feature.
+It is **required** — `cp-api-srv` will not start without it.
+
+- **Caller-supplied (preferred)** — point the script straight at your own private key file:
+
+```bash
+cd helm/prerequisites
+./create-cp-cluster-ssh-key-secret.sh "$NAMESPACE" /path/to/your-private-key.pem
+```
+
+- **Terraform-generated (fallback)** — reuse the key pair `infra/terraform/modules/cluster-infrastructure` generates for you
+automatically (its `generated_ssh_private_key_pem` output), rather than creating a separate one by hand:
+
+```bash
+cd infra/terraform/examples/complete
+terraform output -raw generated_ssh_private_key_pem > key.pem
+cd ../../../../helm/prerequisites
+./create-cp-cluster-ssh-key-secret.sh "$NAMESPACE" ../../infra/terraform/examples/complete/key.pem
+```
+
+Either way, the public key is derived automatically via `ssh-keygen -y` — pass a third argument instead if you
+already have one.
+
+---
+
 ## Architecture: release order and dependencies
 
 `helm/helmfile.yaml.gotmpl` is the entrypoint. It reads `helm/values.yaml` (deployment config), merges it with each
@@ -318,23 +358,29 @@ vars (a string key ending in `_SPEC` is read from a file path and base64-encoded
 JSON-encoded):
 
 1. `WaitForApi` → `wait-for-api.sh` — polls until the Cloud Pipeline REST API is up
-2. `RegisterDockerTools` → `register-docker-tools.sh` — pushes/registers Docker images from
+2. `ConfigureRunIdSeed` → `configure-run-id-seed.sh` — `kubectl exec`s into the `cp-api-db` pod and runs
+   `ALTER SEQUENCE pipeline.S_PIPELINE_RUN RESTART WITH <n>` where `<n>` is `data.CP_POST_DEPLOY_RUN_ID_SEED_NUMBER`,
+   against the database named by `PSG_DB` from `cp-config-global` (patched in from `apiSrv.db.db` by cp-api-srv's
+   pre-install hook — the pod's own `POSTGRES_DB` env var is always the hardcoded bootstrap superuser db, not the
+   app database); no-ops when the seed value is empty (default) — lets operators avoid run-ID collisions between
+   separate Cloud Pipeline deployments that share a VPC/region
+3. `RegisterDockerTools` → `register-docker-tools.sh` — pushes/registers Docker images from
    `hooks/post-deploy/assets/dockers-manifest/`; filtered by `data.CP_TOOLS_JSON`
-3. `ApplyPreferences` → `apply-preferences.sh` — uploads system preferences to the API; loads from
+4. `ApplyPreferences` → `apply-preferences.sh` — uploads system preferences to the API; loads from
    `hooks/post-deploy/assets/preferences/*.json` (defaults, split by topic: base, cluster, commit, data, etc.),
    then optionally from `data.CP_SYSTEM_PREFERENCE_CONFIG` (file or dir, wins on conflict); also sets computed
    prefs like `base.cloud.data.distribution.url`
-4. `ApplyClusterNetworksConfig` → `apply-cluster-networks-config.sh` — posts `data.CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC`
+5. `ApplyClusterNetworksConfig` → `apply-cluster-networks-config.sh` — posts `data.CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC`
    as the `cluster.networks.config` API preference
-5. `RegisterAdditionalCloudRegions` → `register-additional-cloud-regions.sh` — registers any additional AWS
+6. `RegisterAdditionalCloudRegions` → `register-additional-cloud-regions.sh` — registers any additional AWS
    regions from `data.CP_POST_DEPLOY_ADDITIONAL_CLOUD_REGIONS_SPEC`
-6. `StorageLifecycleRegionsConfiguration` → `configure-storage-lifecycle-regions.sh` — registers storage-lifecycle
+7. `StorageLifecycleRegionsConfiguration` → `configure-storage-lifecycle-regions.sh` — registers storage-lifecycle
    region configs from `data.CP_POST_DEPLOY_SLS_REGIONS_SPEC` (relevant when `storageLifecycle.enabled`)
-7. `RegisterDemoPipelines` → `register-demo-pipelines.sh` — registers pipelines from
+8. `RegisterDemoPipelines` → `register-demo-pipelines.sh` — registers pipelines from
    `hooks/post-deploy/assets/pipe-demo/` (only when `git.enabled: true`)
-8. `RegisterEmailTemplates` → `register-email-templates.sh` — registers email templates from
+9. `RegisterEmailTemplates` → `register-email-templates.sh` — registers email templates from
    `hooks/post-deploy/assets/email-templates/`; filtered by `data.CP_POST_DEPLOY_EMAIL_NOTIFICATIONS_SPEC.enableOnly`
-9. `RestartApiServer` → `restart-cp-api-srv.sh` — restarts cp-api-srv so applied preferences take effect
+10. `RestartApiServer` → `restart-cp-api-srv.sh` — restarts cp-api-srv so applied preferences take effect
 
 All scripts source `hooks/post-deploy/utils/cloud-pipeline-utils.sh` for shared API helpers.
 
@@ -385,7 +431,8 @@ the full manifest directory is the superset.
   are patched into `cp-config-global` alongside the computed `CP_TP_INTERNAL_HOST`/`CP_TP_INTERNAL_PORT`
 - `postDeploy.hooks` — Ordered list of `{name, enable, data}` post-deploy hooks (see
   [Hooks overview](#hooks-overview) above); `name` maps to a script via `hooks/post-deploy/hooks.yaml`. Notable
-  `data` keys: `ApplyClusterNetworksConfig.data.CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC` (AMI IDs, subnets,
+  `data` keys: `ConfigureRunIdSeed.data.CP_POST_DEPLOY_RUN_ID_SEED_NUMBER` (next value for the
+  `pipeline.S_PIPELINE_RUN` sequence; empty = skip), `ApplyClusterNetworksConfig.data.CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC` (AMI IDs, subnets,
   security groups for worker node pools), `RegisterAdditionalCloudRegions.data.CP_POST_DEPLOY_ADDITIONAL_CLOUD_REGIONS_SPEC`
   (list of additional AWS regions, same fields as `apiSrv.cloudRegion` plus required `regionId`),
   `RegisterDockerTools.data.CP_TOOLS_JSON` (list of tool images to register), `ApplyPreferences.data.CP_SYSTEM_PREFERENCE_CONFIG`

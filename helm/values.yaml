@@ -197,6 +197,14 @@ postDeploy:
     - name: WaitForApi
       enable: true
 
+    - name: ConfigureRunIdSeed
+      enable: true
+      data:
+        # Non-negative integer; the next value pipeline.S_PIPELINE_RUN will hand out. Leave empty to skip
+        # (default) -- only needed to keep run IDs from colliding when multiple Cloud Pipeline deployments
+        # share the same VPC/region.
+        CP_POST_DEPLOY_RUN_ID_SEED_NUMBER: ""
+
     - name: RegisterDockerTools
       enable: true
       data:
@@ -226,7 +234,7 @@ postDeploy:
         #         platform: linux     # linux (default) | windows
         #         instance_mask: "*"  # Instance type glob, e.g. "p*" for GPU
         #         init_script: ""
-        #     securityGroupIds: []
+        #     security_group_ids: []
         #     proxies: [{name: "dns_proxy_post", path: "10.96.0.10"}]
         #     swap: [{name: "swap_ratio", path: "0.01"}]
 

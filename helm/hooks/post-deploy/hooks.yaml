@@ -5,6 +5,9 @@ hooks:
   WaitForApi:
     script: hooks/post-deploy/wait-for-api.sh
 
+  ConfigureRunIdSeed:
+    script: hooks/post-deploy/configure-run-id-seed.sh
+
   RegisterDockerTools:
     script: hooks/post-deploy/register-docker-tools.sh
 
