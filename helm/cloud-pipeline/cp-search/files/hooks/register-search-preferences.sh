@@ -22,7 +22,7 @@ SEARCH_HOOK_URL="http://${CP_SEARCH_INTERNAL_HOST:-cp-search-srv.${NAMESPACE}.sv
 index_type_prefix=$(jq -nc '{
   PIPELINE_RUN: "cp-pipeline-run",
   S3_FILE: "cp-s3-file*",
-  AZ_BLOB_FILE: "cp-az-file*",
+  AZ_BLOB_FILE: "cp-az-blob*",
   NFS_FILE: "cp-nfs-file*",
   S3_STORAGE: "cp-s3-storage",
   AZ_BLOB_STORAGE: "cp-az-storage",
@@ -56,7 +56,6 @@ payload=$(jq -nc \
     {"name":"search.elastic.host","value":$host,"visible":"true"},
     {"name":"search.elastic.port","value":$port,"visible":"false"},
     {"name":"search.elastic.search.fields","value":"[]","visible":"false"},
-    {"name":"search.elastic.index.common.prefix","value":"cp-*","visible":"false"},
     {"name":"search.elastic.allowed.groups.field","value":"allowed_groups","visible":"false"},
     {"name":"search.elastic.index.type.prefix","value":$idx,"visible":"false"},
     {"name":"git.repository.hook.url","value":$hook,"visible":"false"},
