@@ -116,6 +116,13 @@ if [ -f "$_BOOTSTRAP_ENV" ]; then
   source "$_BOOTSTRAP_ENV"
 fi
 
+# Persist ROLE in /etc/environment so later, independently-launched processes (e.g. the
+# dnf-automatic reboot hook, reboot.sh) can tell this node's role apart without re-reading
+# bootstrap.env.
+if ! grep -q '^ROLE=' /etc/environment 2>/dev/null; then
+  echo "ROLE=${ROLE:-master-node}" >> /etc/environment
+fi
+
 CP_STORAGE_MOUNTED=0
 CP_STORAGE_TYPE="${CP_STORAGE_TYPE:-efs}"
 _CP_STORAGE_MOUNT_TIMEOUT="${CP_STORAGE_MOUNT_TIMEOUT:-300}"
@@ -498,7 +505,7 @@ chmod +x /usr/local/bin/k8s-first-boot.sh
 cat << 'K8SSVC' > /etc/systemd/system/k8s-first-boot.service
 [Unit]
 Description=Kubernetes first-boot init (kubeadm init)
-After=network-online.target docker.service cri-docker.socket kubelet.service
+After=network-online.target docker.service cri-docker.socket kubelet.service remote-fs.target
 Wants=network-online.target
 
 [Service]
