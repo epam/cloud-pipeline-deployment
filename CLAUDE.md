@@ -63,20 +63,23 @@ helm dependency update helm/cloud-pipeline/cp-idp
 `packer/aws/` has two independent builds:
 
 - **`application_node`** — the cluster-node AMI (what the rest of this doc means by "the AMI"). Pre-installs:
-  Docker 20.10.24, Helm v3.3.4, Helmfile v1.4.1, helm-diff v3.4.2, jq, amazon-efs-utils, lustre-client,
-  kubeadm/kubelet v1.15.4. Pre-loaded Docker images: Calico v3.14.1, Flannel v0.26.4, kube-proxy v1.15.4,
-  pause:3.1. kube-apiserver port range is patched to `80-32767`. Also configures `dnf-automatic`
-  (`common/scripts/install_security_patches.sh`) to unattended-install OS security patches on a schedule,
-  excluding `kube*`, `docker*`, `container*`, `runc*` packages so the pinned k8s/container-runtime stack is
-  never touched. Schedule defaults to weekly (Sunday 09:00 UTC), set at build time via the
-  `security_patch_schedule` packer variable (a systemd `OnCalendar` expression). To change the schedule on an
-  already-running instance without rebuilding the AMI, edit
-  `/etc/systemd/system/dnf-automatic.timer.d/override.conf` and run `systemctl daemon-reload`.
-  AL2023's `dnf-automatic` has no native reboot-after-update support (predates upstream dnf 4.15.0), so
-  `smart-restart` is installed alongside it: it detects whether an applied update actually needs a reboot and
-  (via a `dnf-automatic.service.d` drop-in) hands off to `common/scripts/reboot/reboot.sh`, which runs the
-  node-role-specific scripts under `pre_reboot_scripts/` (symlinked in by terraform; see
-  `infra/terraform/modules/cp-cluster/pre-reboot-scripts-sync.tf`) before rebooting.
+    Docker 20.10.24 + cri-dockerd (CRI shim so kubelet 1.24+ can keep using Docker as the real engine), Helm v3.3.4,
+    Helmfile v1.4.1, helm-diff v3.4.2, jq, amazon-efs-utils, lustre-client, kubeadm/kubelet/kubectl v1.37.1 (from the
+    public `pkgs.k8s.io` repo). Pre-pulled images: Calico/Flannel (canal v3.33.0), core control-plane images (etcd,
+    coredns, pause, kube-proxy, ...). Cluster DNS is CoreDNS (kubeadm no longer supports kube-dns), still exposed as
+    the `kube-dns` Service for backward compatibility. kube-apiserver's `--service-node-port-range` is set via the
+    kubeadm config file. Also configures `dnf-automatic`
+    (`common/scripts/install_security_patches.sh`) to unattended-install OS security patches on a schedule,
+    excluding `kube*`, `docker*`, `container*`, `runc*` packages so the pinned k8s/container-runtime stack is
+    never touched. Schedule defaults to weekly (Sunday 09:00 UTC), set at build time via the
+    `security_patch_schedule` packer variable (a systemd `OnCalendar` expression). To change the schedule on an
+    already-running instance without rebuilding the AMI, edit
+    `/etc/systemd/system/dnf-automatic.timer.d/override.conf` and run `systemctl daemon-reload`.
+    AL2023's `dnf-automatic` has no native reboot-after-update support (predates upstream dnf 4.15.0), so
+    `smart-restart` is installed alongside it: it detects whether an applied update actually needs a reboot and
+    (via a `dnf-automatic.service.d` drop-in) hands off to `common/scripts/reboot/reboot.sh`, which runs the
+    node-role-specific scripts under `pre_reboot_scripts/` (symlinked in by terraform; see
+    `infra/terraform/modules/cp-cluster/pre-reboot-scripts-sync.tf`) before rebooting.
 
   ```bash
   cd packer/aws/application_node
