@@ -16,10 +16,10 @@ resource "aws_lb" "kube_api" {
 resource "aws_lb_target_group" "kube_api" {
   count = var.master_node_count > 1 ? 1 : 0
 
-  name     = substr("${local.resource_name_prefix}-kube-api", 0, 32)
-  port     = 6443
-  protocol = "TCP"
-  vpc_id   = var.vpc_id
+  name        = substr("${local.resource_name_prefix}-kube-api", 0, 32)
+  port        = 6443
+  protocol    = "TCP"
+  vpc_id      = var.vpc_id
   target_type = "ip"
 
   health_check {
