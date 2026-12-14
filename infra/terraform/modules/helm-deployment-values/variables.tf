@@ -10,7 +10,7 @@ variable "deployment_id" {
 
 variable "master_node_private_ip" {
   type        = string
-  description = "Master node private IP (resources.config.CP_KUBE_EXTERNAL_HOST)."
+  description = "Host that cluster clients use to reach kube-apiserver (resources.config.CP_KUBE_EXTERNAL_HOST). Single master: the master node's private IP. HA (multi-master) cluster: the control-plane load balancer's DNS name -- see cluster-infrastructure's control_plane_host output."
 }
 
 variable "kms_key_arn" {

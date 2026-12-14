@@ -9,18 +9,33 @@ output "deployment_id" {
 }
 
 output "master_node_id" {
-  description = "EC2 instance ID of the master node."
-  value       = aws_instance.master.id
+  description = "EC2 instance ID of the primary (index 0) master node."
+  value       = aws_instance.master[0].id
 }
 
 output "master_node_private_ip" {
-  description = "Private IP of the master node (CP_KUBE_EXTERNAL_HOST)."
-  value       = aws_instance.master.private_ip
+  description = "Private IP of the primary (index 0) master node. For HA clusters (master_node_count > 1), use control_plane_host instead -- it resolves to the load-balanced endpoint."
+  value       = aws_instance.master[0].private_ip
 }
 
 output "master_node_ssm_session_command" {
-  description = "AWS CLI command to open an SSM session on the master node."
-  value       = "aws ssm start-session --region ${data.aws_region.current.region} --target ${aws_instance.master.id}"
+  description = "AWS CLI command to open an SSM session on the primary (index 0) master node."
+  value       = "aws ssm start-session --region ${data.aws_region.current.region} --target ${aws_instance.master[0].id}"
+}
+
+output "master_node_ids" {
+  description = "EC2 instance IDs of every control-plane node (index 0 is the primary master)."
+  value       = aws_instance.master[*].id
+}
+
+output "master_node_private_ips" {
+  description = "Private IPs of every control-plane node (index 0 is the primary master)."
+  value       = aws_instance.master[*].private_ip
+}
+
+output "control_plane_host" {
+  description = "Host (no port) that cluster clients should use to reach kube-apiserver -- the HA load balancer's DNS name when master_node_count > 1, otherwise the primary master's private IP. Feed this into CP_KUBE_EXTERNAL_HOST (e.g. helm-deployment-values' master_node_private_ip input) instead of master_node_private_ip."
+  value       = var.master_node_count > 1 ? aws_lb.kube_api[0].dns_name : aws_instance.master[0].private_ip
 }
 
 output "application_node_ids" {
@@ -34,8 +49,13 @@ output "application_node_private_ips" {
 }
 
 output "security_group_ids" {
-  description = "IDs of the internal-access security group(s) shared by all nodes and the filesystem mount targets."
-  value       = local.internal_access_sg_ids
+  description = "ID of the main security group shared by all nodes and the filesystem mount targets, as a single-element list (kept as a list for backward compatibility with callers, e.g. helm-deployment-values' security_group_ids input)."
+  value       = [local.cluster_main_security_group_id]
+}
+
+output "cluster_main_security_group_id" {
+  description = "ID of the cluster's main security group -- the one created by the module, or the one supplied via cluster_main_security_group_id if set."
+  value       = local.cluster_main_security_group_id
 }
 
 output "storage_type" {

@@ -32,7 +32,7 @@ resource "aws_efs_mount_target" "shared" {
 
   file_system_id  = aws_efs_file_system.shared[0].id
   subnet_id       = each.value
-  security_groups = local.internal_access_sg_ids
+  security_groups = [local.cluster_main_security_group_id]
 }
 
 resource "aws_fsx_lustre_file_system" "shared" {
@@ -45,7 +45,7 @@ resource "aws_fsx_lustre_file_system" "shared" {
     contains(["PERSISTENT_1", "PERSISTENT_2"], var.fsx_deployment_type) ? var.fsx_per_unit_storage_throughput : null
   )
   kms_key_id         = module.kms.key_arn
-  security_group_ids = local.internal_access_sg_ids
+  security_group_ids = [local.cluster_main_security_group_id]
 
   tags = merge(local.tags, { Name = "${local.resource_name_prefix}-shared-storage" })
 }

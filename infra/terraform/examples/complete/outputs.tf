@@ -2,8 +2,24 @@ output "master_node_id" {
   value = module.cluster_infrastructure.master_node_id
 }
 
+output "master_node_ids" {
+  value = module.cluster_infrastructure.master_node_ids
+}
+
+output "master_node_private_ips" {
+  value = module.cluster_infrastructure.master_node_private_ips
+}
+
 output "master_node_ssm_session_command" {
   value = module.cluster_infrastructure.master_node_ssm_session_command
+}
+
+output "control_plane_host" {
+  value = module.cluster_infrastructure.control_plane_host
+}
+
+output "cluster_main_security_group_id" {
+  value = module.cluster_infrastructure.cluster_main_security_group_id
 }
 
 output "application_node_ids" {

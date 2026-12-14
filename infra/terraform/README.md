@@ -1,9 +1,11 @@
-# Terraform: Cloud Pipeline single-master cluster infrastructure
+# Terraform: Cloud Pipeline cluster infrastructure
 
-Reusable Terraform for the AWS infrastructure described in [../README.md](../README.md): one
-master node (control plane + platform services) and zero or more application nodes, all booted
-from the AMI built in [packer](../../packer/README.md), joined via `kubeadm` (not EKS), sharing
-an EFS or FSx for Lustre filesystem.
+Reusable Terraform for the AWS infrastructure described in [../README.md](../README.md): one or
+more control-plane nodes (the first one also runs platform services) and zero or more application
+nodes, all booted from the AMI built in [packer](../../packer/README.md), joined via `kubeadm`
+(not EKS), sharing an EFS or FSx for Lustre filesystem. `master_node_count` (default `1`) switches
+between a single master and a highly-available, multi-master control plane -- see
+[HA (multi-master) control plane](#ha-multi-master-control-plane) below.
 
 Modeled after the structure and conventions of
 [cloud-pipeline's own AWS/EKS Terraform](https://github.com/epam/cloud-pipeline/tree/develop/deploy/infra/aws/terraform/cloud-native),
@@ -95,7 +97,7 @@ module "helm_values" {
 
   aws_region                  = "us-east-1"
   deployment_id               = module.cluster_infrastructure.deployment_id
-  master_node_private_ip      = module.cluster_infrastructure.master_node_private_ip
+  master_node_private_ip      = module.cluster_infrastructure.control_plane_host
   kms_key_arn                 = module.cluster_infrastructure.kms_key_arn
   ssh_key_name                = module.cluster_infrastructure.ssh_key_name
   s3_via_sts_role_arn         = module.cluster_infrastructure.s3_via_sts_role_arn
@@ -119,15 +121,17 @@ module "helm_values" {
 | `vpc_id`, `subnet_ids` | — (required) | Network placement. The master node and EFS mount targets start at the first subnet; application nodes spread round-robin across all of them. |
 | `ami_id` | — (required) | AMI from the `packer` build. |
 | `key_name` | generates one | Existing EC2 key pair name. Leave unset to have the module create one -- the private key is then returned via the sensitive `generated_ssh_private_key_pem` output. |
-| `master_node_instance_type` / `application_node_instance_type` | `m5.xlarge` / `m5.2xlarge` | |
+| `master_node_instance_type` / `application_node_instance_type` | `m5.xlarge` / `m5.2xlarge` | Applies to the primary control-plane node (index 0) and application nodes, respectively. |
+| `master_node_count` | `1` | `1` = single master. An odd number `>= 3` provisions a highly-available control plane (stacked etcd) behind an internal NLB -- see [below](#ha-multi-master-control-plane). |
+| `control_plane_node_instance_type` / `control_plane_node_volume_size` | `m5.large` / `50` | Additional control-plane nodes (`master_node_count > 1`, index `1..N-1`). These run only kubeadm/etcd/kube-apiserver -- no Cloud Pipeline service pods -- so they're sized independently from (and typically much smaller/cheaper than) `master_node_instance_type` / `master_node_volume_size`. Unused when `master_node_count = 1`. |
 | `application_node_count` | `0` | Number of application nodes. |
-| `master_node_labels` / `application_node_labels` | unset / `cloud-pipeline/cp-api-srv=true` | Forwarded into `bootstrap.env` as `CP_MASTER_NODE_LABELS` / `CP_APPLICATION_NODE_LABELS` -- see [../README.md#node-labels](../README.md#node-labels). |
+| `master_node_labels` / `application_node_labels` | unset / `cloud-pipeline/cp-api-srv=true` | Forwarded into `bootstrap.env` as `CP_MASTER_NODE_LABELS` / `CP_APPLICATION_NODE_LABELS` -- see [../README.md#node-labels](../README.md#node-labels). `master_node_labels` only ever applies to the primary control-plane node (index 0); additional control-plane nodes never receive platform-service labels. |
 | `storage_type` | `efs` | `efs` or `fsx`. |
 | `create_s3_buckets` | `true` | Set `false` and supply `docker_registry_bucket_name` / `system_bucket_name` to reuse existing buckets instead. |
 | `s3_force_destroy` | `false` | Keep `false` in production -- `true` lets `terraform destroy` delete buckets that still hold data. |
 | `iam_role_permissions_boundary_arn` | `null` | Account-specific IAM permissions boundary, applied to every role this module creates. |
-| `external_access_security_group_ids` | `[]` | Extra, pre-existing security groups to attach to every node (e.g. for a corporate VPN or an external load balancer). |
-| `security_group_ids` | `[]` (generates one) | Existing security group IDs to attach to every node and the shared filesystem mount targets, instead of creating one (e.g. one for intra-cluster traffic plus another for corporate VPN access). Leave empty to have the module create its own. `internal_access_cidr_blocks` / `kube_api_access_cidr_blocks` only apply to the module-created security group, so they're ignored when this is set. |
+| `cluster_main_security_group_id` | unset (generates one) | ID of an existing security group to use as the cluster's main security group -- attached to every node, the shared filesystem mount targets, and (for HA clusters) the control-plane load balancer -- instead of creating one. Leave unset to have the module create and manage its own. `internal_access_cidr_blocks` / `kube_api_access_cidr_blocks` only apply to the module-created security group, so they're ignored when this is set. |
+| `additional_security_group_ids` | `[]` | Extra, pre-existing security groups to attach to every node, on top of the main security group (e.g. for a corporate VPN or an external load balancer). |
 | `internal_access_cidr_blocks` | `null` (closed) | Extra CIDRs allowed all-protocols ingress, beyond the cluster's own security group members. Leave unset to keep the cluster closed to anything outside itself. |
 | `kube_api_access_cidr_blocks` | `[]` | Extra CIDRs allowed ingress to the Kubernetes API port (6443) only, e.g. for Cloud Pipeline run/worker nodes launched outside this security group. |
 | `enable_ssm_run_commands` | `true` | Master switch for `security_patch_schedule` / `pre_reboot_scripts` / `custom_pre_reboot_scripts` below -- set `false` when the `aws` CLI isn't installed/authenticated wherever `terraform apply` runs; every other resource still gets created (see [below](#security-patches-and-pre-reboot-scripts)). |
@@ -146,7 +150,7 @@ Full reference: [`modules/cluster-infrastructure/variables.tf`](modules/cluster-
 | `db_password` / `gitlab_root_password` | generated | Internal Postgres and GitLab root passwords. Leave unset to have the module generate them. |
 | `enable_search` / `enable_billing` / `enable_notifier` / `enable_monitoring` / `enable_storage_lifecycle` / `enable_dav` / `enable_run_policy_manager` / `enable_post_deploy` | all `true` | Set any to `false` to skip that service. All default on, so the generated `helm_values_yaml` installs the full Cloud Pipeline service set out of the box. |
 | `worker_node_amis` | `[]` | AMIs (from `packer/aws/worker_node`) Cloud Pipeline launches to run pipeline jobs. Populates `CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC` in `helm_values_yaml`, along with `subnet_ids` (as the region's networks, named by AZ) and `worker_node_security_group_ids`. Left empty, this stays `{}` -- same as upstream's own placeholder -- and pipeline runs can't launch until it's set, here or by hand in `values.yaml`. |
-| `worker_node_security_group_ids` | `[]` | Additional security groups attached to dynamically launched worker/run nodes, on top of `security_group_ids`. Only used when `worker_node_amis` is set. |
+| `worker_node_security_group_ids` | `[]` | Additional security groups attached to dynamically launched worker/run nodes, on top of `security_group_ids` (always included). Only used when `worker_node_amis` is set. In `examples/complete`, leaving this unset defaults it to the cluster's own `cluster_main_security_group_id` instead of an empty list. |
 
 Full reference: [`modules/helm-deployment-values/variables.tf`](modules/helm-deployment-values/variables.tf).
 
@@ -154,7 +158,10 @@ Full reference: [`modules/helm-deployment-values/variables.tf`](modules/helm-dep
 
 | Module | Name | Description |
 |---|---|---|
-| `cluster_infrastructure` | `master_node_ssm_session_command` | Ready-to-run `aws ssm start-session` command for the master node. |
+| `cluster_infrastructure` | `master_node_ssm_session_command` | Ready-to-run `aws ssm start-session` command for the primary (index 0) control-plane node. |
+| `cluster_infrastructure` | `master_node_ids` / `master_node_private_ips` | Instance IDs / private IPs of every control-plane node (index 0 is the primary). |
+| `cluster_infrastructure` | `control_plane_host` | Host (no port) cluster clients should use to reach kube-apiserver -- the HA load balancer's DNS name when `master_node_count > 1`, otherwise the primary master's private IP. Feeds `helm_values`'s `master_node_private_ip` input in `examples/complete`. |
+| `cluster_infrastructure` | `cluster_main_security_group_id` / `security_group_ids` | ID of the cluster's main security group (created, or supplied via `cluster_main_security_group_id`), singular and as a single-element list (the latter for backward compatibility with `helm_values`'s `security_group_ids` input). |
 | `cluster_infrastructure` | `docker_registry_bucket_name`, `system_bucket_name` | S3 buckets to reference from `helm/values.yaml`. |
 | `cluster_infrastructure` | `kms_key_arn`, `s3_via_sts_role_arn`, `ssh_key_name` | Values needed by `apiSrv.cloudRegion.*` in `helm/values.yaml`; also feed `helm_values`'s matching inputs in `examples/complete`. |
 | `cluster_infrastructure` | `generated_ssh_private_key_pem` | Sensitive. Only populated when `key_name` was left unset. |
@@ -216,6 +223,96 @@ Full reference: [`modules/cluster-infrastructure/outputs.tf`](modules/cluster-in
   credentials generated where you don't supply your own. Any `enable_*` variable turns a given
   service back off; anything this module doesn't expose as a variable (image tags, resource
   sizing, SMTP servers, etc.) is still a `helm/values.yaml` edit away.
+
+## HA (multi-master) control plane
+
+Setting `master_node_count` to an odd number `>= 3` (3 is the typical choice) switches
+`cluster-infrastructure` from a single master to a highly-available control plane:
+
+- Every control-plane node runs its own stacked `etcd` member (kubeadm's default HA topology --
+  no separate etcd nodes/cluster to manage).
+- An internal AWS Network Load Balancer (`aws_lb.kube_api`, TCP/6443) fronts every control-plane
+  node and becomes the kube-apiserver endpoint (`control_plane_host` output,
+  `kubeadm`'s `controlPlaneEndpoint`). It reuses the module's existing internal-access security
+  group, so no extra security group rule is needed.
+- `controlPlaneEndpoint` has to be set before the primary's `kubeadm init` ever runs (patched into
+  `kubeadm-init-config.yaml` at first boot, since the NLB's DNS name is only known at `terraform
+  apply` time) because kubeadm bakes it into the API server cert's SANs at that point -- certs are
+  only generated once, not reissued later, and every control-plane node shares the same certs via
+  `--upload-certs`.
+- Only the primary control-plane node (index 0) runs `kubeadm init` and ever receives Cloud
+  Pipeline platform-service labels (`master_node_labels`, or the AMI's default label set).
+  Nodes `1..N-1` join as additional, dedicated control-plane/etcd members
+  (`kubeadm join --control-plane`, `ROLE=control-plane-node` in `bootstrap.env`) and run no CP
+  service pods -- matching standard kubeadm HA guidance of keeping failover control-plane nodes
+  lean. See [../README.md#node-roles](../README.md#node-roles) for the full role/bootstrap.env
+  reference.
+- The existing EFS-based join-credential exchange (`/opt/.temp_kube_join/`) that application
+  nodes already use is reused for control-plane joins too, extended with the
+  `kubeadm init --upload-certs` certificate key.
+
+Single-master clusters (`master_node_count = 1`, the default) are completely unaffected: no load
+balancer is created, `kubeadm-init-config.yaml`'s `controlPlaneEndpoint` is left unset, and every
+output keeps returning the same values as before this feature existed.
+
+## Certificate renewal (HA control plane)
+
+kubeadm does not auto-renew control-plane component certs in the background (see
+[kubeadm certs management](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/)).
+With `master_node_count > 1` every control-plane node keeps its own independent
+`/etc/kubernetes/pki/`, seeded once at join time via `kubeadm init --upload-certs` -- there is no
+"renew once, it propagates everywhere" step. Renewal has to be repeated **on every control-plane
+node**, including the additional (non-primary) ones. Check expiration periodically and renew well
+before the default ~1 year validity runs out; the CA certs themselves (`ca`, `front-proxy-ca`,
+`etcd/ca`) are untouched by this -- `kubeadm certs renew` only rotates leaf certs signed by them.
+
+Do this **one control-plane node at a time**, confirming each one is healthy before moving to the
+next -- renewing/restarting more than one at once risks a quorum-wide outage.
+
+1. List the control-plane node instance IDs:
+
+   ```bash
+   terraform output -json master_node_ids
+   ```
+
+2. Open an SSM session on one of them (the primary's command is also available directly via
+   `terraform output -raw master_node_ssm_session_command`):
+
+   ```bash
+   aws ssm start-session --region <region> --target <instance-id>
+   ```
+
+3. Check expiration, then renew every cert this node holds (apiserver, apiserver-etcd-client,
+   apiserver-kubelet-client, front-proxy-client, etcd server/peer, plus the embedded certs inside
+   `admin.conf`/`controller-manager.conf`/`scheduler.conf`/`kubelet.conf`):
+
+   ```bash
+   sudo kubeadm certs check-expiration
+   sudo kubeadm certs renew all
+   ```
+
+4. Restart the control-plane static pods so they actually pick up the new files -- kubelet does
+   not restart a static pod just because a file under it changed on disk, so the running
+   containers are still serving with the old certs until forced to reload:
+
+   ```bash
+   sudo crictl --runtime-endpoint unix:///run/cri-dockerd.sock ps --name 'kube-apiserver|kube-controller-manager|kube-scheduler|etcd'
+   sudo crictl --runtime-endpoint unix:///run/cri-dockerd.sock stop <container-id>   # repeat for each of the 4 containers
+   ```
+
+   kubelet immediately restarts each one (they're static pods) using the freshly-renewed files.
+
+5. Refresh this node's own kubeconfig and verify before moving on:
+
+   ```bash
+   sudo cp /etc/kubernetes/admin.conf /root/.kube/config
+   sudo kubeadm certs check-expiration   # confirm new ~1-year expiry dates
+   kubectl get nodes
+   kubectl get pods -n kube-system -o wide | grep -E 'kube-apiserver|kube-controller-manager|kube-scheduler|etcd'
+   ```
+
+6. Repeat steps 2-5 for every other control-plane node. Application nodes need no action here --
+   their kubelet client/serving certs rotate automatically (`rotateCertificates`, on by default).
 
 ## Security patches and pre-reboot scripts
 

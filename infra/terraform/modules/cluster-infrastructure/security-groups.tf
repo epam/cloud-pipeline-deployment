@@ -2,9 +2,9 @@
 # targets: Kubernetes (kubeadm init/join, pod/service networking) and NFS/Lustre
 # traffic between nodes requires broad reachability between cluster members.
 #
-# Only created when var.security_group_ids is empty -- see local.internal_access_sg_ids.
+# Only created when var.cluster_main_security_group_id is unset -- see local.cluster_main_security_group_id.
 module "internal_access_sg" {
-  count = length(var.security_group_ids) == 0 ? 1 : 0
+  count = var.cluster_main_security_group_id == null ? 1 : 0
 
   source  = "terraform-aws-modules/security-group/aws"
   version = "6.0.0"

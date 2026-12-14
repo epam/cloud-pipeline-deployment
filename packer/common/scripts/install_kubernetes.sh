@@ -68,7 +68,10 @@ docker pull "quay.io/lifescience/cloud-pipeline:dns-hosts-sync-${_CP_BUILD_VERSI
 #   EOF
 #
 cat << 'BOOTSTRAPENV' > "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/bootstrap.env"
-# Node role: "master-node" (default when unset) or "application-node".
+# Node role: "master-node" (default when unset), "control-plane-node" or "application-node".
+# "control-plane-node" joins an existing cluster as an additional control-plane/etcd member
+# (kubeadm join --control-plane) -- use it for HA (multi-master) clusters; the first
+# control-plane node is always "master-node" (runs kubeadm init).
 # ROLE=application-node
 #
 # EFS or Lustre filesystem ID to mount at /opt.
@@ -82,9 +85,18 @@ cat << 'BOOTSTRAPENV' > "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/bootstrap.en
 #
 # Number of application-nodes to wait for.
 # When set, master-node removes join credentials from EFS as soon as all application-nodes
-# have joined instead of waiting for the 2h timer.
-# The timer still fires as a fallback if not all application-nodes join in time.
+# and control-plane-nodes have joined instead of waiting for the 2h timer.
+# The timer still fires as a fallback if not all of them join in time.
 # APPLICATION_NODE_COUNT=1
+#
+# Number of additional control-plane-nodes to wait for (HA clusters only). Counted the same
+# way as APPLICATION_NODE_COUNT above.
+# CONTROL_PLANE_NODE_COUNT=0
+#
+# HA clusters only: load-balanced endpoint (host:port) in front of all control-plane nodes'
+# kube-apiserver, set as kubeadm's controlPlaneEndpoint on master-node. Leave unset for a
+# single control-plane node.
+# CP_KUBE_CONTROL_PLANE_ENDPOINT=my-cluster-kube-api.internal:6443
 #
 # Extra node labels applied to application-nodes at kubelet registration time (comma-separated).
 # cloud-pipeline/application-node=true is always set and cannot be overridden here.
@@ -93,11 +105,12 @@ cat << 'BOOTSTRAPENV' > "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/bootstrap.en
 # Node labels applied to the master-node after kubeadm init (comma-separated key=value pairs).
 # When set, only these labels are applied (cloud-pipeline/region is always set regardless).
 # When unset, the full default set of service labels is applied.
+# Only ever applied to master-node itself, never to other control-plane-nodes.
 # CP_MASTER_NODE_LABELS=cloud-pipeline/cp-api-srv=true,cloud-pipeline/cp-edge=true
 #
-# Node selector label (key=value) used to pin the cluster DNS (coredns) pod to a specific node.
-# Default: node-role.kubernetes.io/master=
-# KUBE_DNS_NODE_SELECTOR_LABEL=node-role.kubernetes.io/master=
+# Node selector label(s) (key=value, comma-separated = OR'd) used to pin coredns to a node.
+# Default: node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
+# KUBE_DNS_NODE_SELECTOR_LABEL=node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
 BOOTSTRAPENV
 
 # First-boot script: run kubeadm init (master-node) or kubeadm join (application-node)
@@ -291,12 +304,101 @@ if [ "${ROLE:-master-node}" = "application-node" ]; then
   exit 0
 fi
 
+if [ "${ROLE:-master-node}" = "control-plane-node" ]; then
+  if [ -f /etc/kubernetes/pki/ca.crt ]; then
+    echo "Node already joined as control-plane, skipping first-boot join"
+    exit 0
+  fi
+
+  _KUBE_JOIN_SECRETS_DIR="/opt/.temp_kube_join"
+  _KUBE_JOIN_SECRETS_ENV="${_KUBE_JOIN_SECRETS_DIR}/join.env"
+  _KUBE_JOIN_SECRETS_READY="${_KUBE_JOIN_SECRETS_DIR}/ready.txt"
+  _KUBE_JOIN_POLL_INTERVAL=10
+  _KUBE_JOIN_TIMEOUT="${CP_KUBE_JOIN_TIMEOUT:-600}"
+  _KUBE_JOIN_ITERATIONS=$(( _KUBE_JOIN_TIMEOUT / _KUBE_JOIN_POLL_INTERVAL ))
+  echo "Waiting up to ${_KUBE_JOIN_TIMEOUT}s for master-node to write join credentials to EFS (${_KUBE_JOIN_SECRETS_READY})..."
+  for _i in $(seq 1 "$_KUBE_JOIN_ITERATIONS"); do
+    [ -f "$_KUBE_JOIN_SECRETS_READY" ] && break
+    sleep "$_KUBE_JOIN_POLL_INTERVAL"
+  done
+  if [ ! -f "$_KUBE_JOIN_SECRETS_READY" ]; then
+    echo "WARNING: timed out after ${_KUBE_JOIN_TIMEOUT}s waiting for ${_KUBE_JOIN_SECRETS_READY}" >&2
+    echo "  Possible causes: master-node not yet initialized, shared filesysted mount to /opt failed on master-node" >&2
+    echo "  Continuing — join will fail below if credentials are still missing" >&2
+  fi
+  if [ -f "$_KUBE_JOIN_SECRETS_ENV" ]; then
+    echo "Sourcing join credentials from EFS: ${_KUBE_JOIN_SECRETS_ENV}"
+    source "$_KUBE_JOIN_SECRETS_ENV"
+  else
+    echo "WARNING: ${_KUBE_JOIN_SECRETS_ENV} not found on EFS — kubeadm join will fail" >&2
+  fi
+
+  # --node-name is intentionally omitted: on AL2023 kubeadm defaults to the EC2
+  # private DNS hostname (ip-x-x-x-x.region.compute.internal), which is unique
+  # and resolvable within the VPC — no override needed.
+  kubeadm join "$K8S_JOIN_ENDPOINT" \
+    --token "$K8S_JOIN_TOKEN" \
+    --discovery-token-ca-cert-hash "$K8S_JOIN_CA_CERT_HASH" \
+    --cri-socket unix:///run/cri-dockerd.sock \
+    --control-plane \
+    --certificate-key "$K8S_JOIN_CERTIFICATE_KEY" \
+    --ignore-preflight-errors=all
+
+  # Point DNS at kube-dns ClusterIP so in-cluster names resolve on this node.
+  KUBE_CLUSTER_DNS="${K8S_DNS_IP:-10.96.0.10}"
+  if [ -f /etc/systemd/resolved.conf ] && \
+     systemctl list-unit-files 2>/dev/null | grep -q '^systemd-resolved\.service'; then
+    if grep -qE '^[[:space:]]*#DNS=' /etc/systemd/resolved.conf; then
+      sed -i "s/^[[:space:]]*#DNS=.*/DNS=${KUBE_CLUSTER_DNS}/" /etc/systemd/resolved.conf
+    elif grep -qE '^[[:space:]]*DNS=' /etc/systemd/resolved.conf; then
+      sed -i "s/^[[:space:]]*DNS=.*/DNS=${KUBE_CLUSTER_DNS}/" /etc/systemd/resolved.conf
+    else
+      awk -v d="DNS=${KUBE_CLUSTER_DNS}" \
+        '/^\[Resolve\]/ { print; print d; next } { print }' \
+        /etc/systemd/resolved.conf > /tmp/resolved.conf.new \
+        && mv /tmp/resolved.conf.new /etc/systemd/resolved.conf
+    fi
+    systemctl restart systemd-resolved || true
+  elif ! grep -q "nameserver ${KUBE_CLUSTER_DNS}" /etc/resolv.conf 2>/dev/null; then
+    chattr -i /etc/resolv.conf 2>/dev/null || true
+    sed -i '/^nameserver/d' /etc/resolv.conf
+    echo "nameserver ${KUBE_CLUSTER_DNS}" >> /etc/resolv.conf
+  fi
+
+  mkdir -p /root/.kube
+  \cp /etc/kubernetes/admin.conf /root/.kube/config
+  chmod 600 /root/.kube/config
+
+  exit 0
+fi
+
 # master-node path (ROLE=master-node or unset)
 if [ -f /etc/kubernetes/pki/ca.crt ]; then
   echo "Kubernetes already initialized, skipping first-boot init"
   exit 0
 fi
-kubeadm init --config "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/kubeadm-init-config.yaml" --ignore-preflight-errors=all
+
+_KUBEADM_INIT_CONFIG="${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/kubeadm-init-config.yaml"
+# HA clusters only: kubeadm bakes the load-balanced endpoint into the API server's own cert
+# SANs, so this must happen before kubeadm init runs. Left out entirely for single
+# control-plane clusters (CP_KUBE_CONTROL_PLANE_ENDPOINT unset) -- no behavior change there.
+if [ -n "${CP_KUBE_CONTROL_PLANE_ENDPOINT:-}" ]; then
+  sed -i "/^kind: ClusterConfiguration/a controlPlaneEndpoint: \"${CP_KUBE_CONTROL_PLANE_ENDPOINT}\"" "$_KUBEADM_INIT_CONFIG"
+fi
+
+_KUBEADM_INIT_LOG=/var/log/kubeadm-init.log
+# --upload-certs uploads the control-plane PKI material to a time-limited (2h) Secret so
+# additional control-plane-nodes can fetch it via `kubeadm join --control-plane`; the printed
+# certificate key is parsed out of the log below. Harmless no-op for single control-plane
+# clusters -- nothing ever reads the uploaded Secret if no other node joins as control-plane.
+kubeadm init --config "$_KUBEADM_INIT_CONFIG" --upload-certs --ignore-preflight-errors=all > "$_KUBEADM_INIT_LOG" 2>&1
+cat "$_KUBEADM_INIT_LOG"
+_CP_CERTIFICATE_KEY="$(grep -oE '[0-9a-f]{64}' "$_KUBEADM_INIT_LOG" | head -1)"
+
+# This node's own name, used below to scope node labels to this node only -- important in HA
+# clusters, where additional control-plane-nodes may join (and already show up in `kubectl
+# get nodes`) while this script is still running the steps below.
+_PRIMARY_NODE_NAME="$(hostname)"
 
 mkdir -p /root/.kube
 \cp /etc/kubernetes/admin.conf /root/.kube/config
@@ -321,6 +423,7 @@ if [ "${CP_STORAGE_MOUNTED}" -eq 1 ]; then
 K8S_JOIN_ENDPOINT=${_MASTER_NODE_ENDPOINT}
 K8S_JOIN_TOKEN=${_JOIN_TOKEN}
 K8S_JOIN_CA_CERT_HASH=${_CA_HASH}
+K8S_JOIN_CERTIFICATE_KEY=${_CP_CERTIFICATE_KEY}
 EOF
   chmod 600 "$_KUBE_JOIN_SECRETS_DIR/join.env"
 
@@ -334,7 +437,9 @@ EOF
   cat > /usr/local/bin/kube-join-watcher.sh <<EOF
 #!/bin/bash
 _APPLICATION_NODE_COUNT=${APPLICATION_NODE_COUNT:-0}
-_EXPECTED_TOTAL=\$(( _APPLICATION_NODE_COUNT + 1 ))
+_CONTROL_PLANE_NODE_COUNT=${CONTROL_PLANE_NODE_COUNT:-0}
+_OTHER_NODE_COUNT=\$(( _APPLICATION_NODE_COUNT + _CONTROL_PLANE_NODE_COUNT ))
+_EXPECTED_TOTAL=\$(( _OTHER_NODE_COUNT + 1 ))
 _DIR=${_KUBE_JOIN_SECRETS_DIR}
 _TIMEOUT=7200
 _POLL=10
@@ -353,11 +458,14 @@ _do_cleanup() {
   rm -rf "\$_DIR"
 }
 
+# Counts every node in the cluster (application-nodes and, for HA clusters, additional
+# control-plane-nodes) rather than filtering by a label -- simpler, and equivalent to the old
+# application-node-only label count whenever _CONTROL_PLANE_NODE_COUNT is 0.
 while [ \$_elapsed -lt \$_TIMEOUT ]; do
-  if [ "\$_APPLICATION_NODE_COUNT" -gt 0 ]; then
-    _joined=\$(kubectl get nodes -l cloud-pipeline/application-node=true --no-headers 2>/dev/null | wc -l | tr -d ' ')
+  if [ "\$_OTHER_NODE_COUNT" -gt 0 ]; then
+    _joined=\$(kubectl get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ')
     if [ "\$_joined" -ge "\$_EXPECTED_TOTAL" ]; then
-      echo "kube-join-watcher: all \$_APPLICATION_NODE_COUNT application-node(s) joined the master-node — removing \$_DIR"
+      echo "kube-join-watcher: all \$_OTHER_NODE_COUNT node(s) joined the master-node — removing \$_DIR"
       _do_cleanup
       exit 0
     fi
@@ -366,8 +474,8 @@ while [ \$_elapsed -lt \$_TIMEOUT ]; do
   _elapsed=\$(( _elapsed + _POLL ))
 done
 
-if [ "\$_APPLICATION_NODE_COUNT" -gt 0 ]; then
-  _joined=\$(kubectl get nodes -l cloud-pipeline/application-node=true --no-headers 2>/dev/null | wc -l | tr -d ' ')
+if [ "\$_OTHER_NODE_COUNT" -gt 0 ]; then
+  _joined=\$(kubectl get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ')
   echo "WARNING: kube-join-watcher: 2h elapsed — only \$_joined/\$_EXPECTED_TOTAL node(s) joined; removing \$_DIR anyway" >&2
 else
   echo "kube-join-watcher: 2h elapsed — removing \$_DIR"
@@ -377,10 +485,10 @@ EOF
   chmod +x /usr/local/bin/kube-join-watcher.sh
 
   systemctl start kube-join-watcher.service || echo "WARNING: kube-join-watcher failed to start; join credentials will remain on EFS until manual cleanup" >&2
-  if [ -n "${APPLICATION_NODE_COUNT:-}" ] && [ "${APPLICATION_NODE_COUNT}" -gt 0 ] 2>/dev/null; then
-    echo "Join credential watcher started (expecting ${APPLICATION_NODE_COUNT} application-node(s))"
+  if { [ -n "${APPLICATION_NODE_COUNT:-}" ] && [ "${APPLICATION_NODE_COUNT}" -gt 0 ] 2>/dev/null; } || { [ -n "${CONTROL_PLANE_NODE_COUNT:-}" ] && [ "${CONTROL_PLANE_NODE_COUNT}" -gt 0 ] 2>/dev/null; }; then
+    echo "Join credential watcher started (expecting ${APPLICATION_NODE_COUNT:-0} application-node(s) and ${CONTROL_PLANE_NODE_COUNT:-0} control-plane-node(s))"
   else
-    echo "Join credential watcher started (APPLICATION_NODE_COUNT not set; will clean up after 2h)"
+    echo "Join credential watcher started (APPLICATION_NODE_COUNT/CONTROL_PLANE_NODE_COUNT not set; will clean up after 2h)"
   fi
 else
   echo "Shared filesystem is not mounted, see mount errors above; skipping join credential generation"
@@ -388,10 +496,13 @@ fi
 
 kubectl apply -f "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/canal.yaml"
 
-_KUBE_DNS_NODE_SELECTOR_LABEL="${KUBE_DNS_NODE_SELECTOR_LABEL:-node-role.kubernetes.io/master=}"
-_KUBE_DNS_NODE_SELECTOR_KEY="${_KUBE_DNS_NODE_SELECTOR_LABEL%%=*}"
-_KUBE_DNS_NODE_SELECTOR_VALUE="${_KUBE_DNS_NODE_SELECTOR_LABEL#*=}"
-kubectl label nodes --all "${_KUBE_DNS_NODE_SELECTOR_KEY}=${_KUBE_DNS_NODE_SELECTOR_VALUE}" --overwrite
+_KUBE_DNS_NODE_SELECTOR_LABEL="${KUBE_DNS_NODE_SELECTOR_LABEL:-node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=}"
+# Only needed for a single custom label -- kubeadm already applies both default labels itself.
+if [[ "$_KUBE_DNS_NODE_SELECTOR_LABEL" != *,* ]]; then
+  _KUBE_DNS_NODE_SELECTOR_KEY="${_KUBE_DNS_NODE_SELECTOR_LABEL%%=*}"
+  _KUBE_DNS_NODE_SELECTOR_VALUE="${_KUBE_DNS_NODE_SELECTOR_LABEL#*=}"
+  kubectl label nodes --all "${_KUBE_DNS_NODE_SELECTOR_KEY}=${_KUBE_DNS_NODE_SELECTOR_VALUE}" --overwrite
+fi
 
 "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/patch-coredns.sh" --node-selector-label="${_KUBE_DNS_NODE_SELECTOR_LABEL}" --dns-hosts-sync-image-version="__CP_DNS_HOSTS_SYNC_IMAGE_VERSION__"
 
@@ -427,7 +538,10 @@ for _i in $(seq 1 90); do
   fi
   sleep 2
 done
-kubectl label nodes --all "cloud-pipeline/region=__CP_NODE_REGION__" --overwrite
+kubectl label node "$_PRIMARY_NODE_NAME" "cloud-pipeline/region=__CP_NODE_REGION__" --overwrite
+
+# kubeadm no longer applies this deprecated label itself; kept for backward compatibility.
+kubectl label node "$_PRIMARY_NODE_NAME" node-role.kubernetes.io/master= --overwrite
 
 if [ -n "${CP_MASTER_NODE_LABELS:-}" ]; then
   _CP_MASTER_NODE_LABELS_VALID=true
@@ -461,38 +575,37 @@ if [ -n "${CP_MASTER_NODE_LABELS:-}" ]; then
   echo "Applying custom master-node labels: ${CP_MASTER_NODE_LABELS}"
   IFS=',' read -ra _label_list <<< "$CP_MASTER_NODE_LABELS"
   for _label in "${_label_list[@]}"; do
-    kubectl label nodes --all "$_label" --overwrite
+    kubectl label node "$_PRIMARY_NODE_NAME" "$_label" --overwrite
   done
 else
-  kubectl label nodes --all cloud-pipeline/cp-api-srv=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-edge=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-idp=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-docker-registry=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-api-db=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-git=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-gitlab-db=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-git-sync=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-gitlab-reader=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-notifier=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-clair=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-docker-comp=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-search-elk-curator=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-search-elk=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-search-srv=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-heapster-elk=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-heapster=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-vm-monitor=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-monitoring-srv=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-billing-srv=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-redis=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-storage-lifecycle-service=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-dav=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-share-srv=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-run-policy-manager=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-storage-async-task-service=true --overwrite
-  kubectl label nodes --all cloud-pipeline/cp-tinyproxy=true --overwrite
-  kubectl label nodes --all cloud-pipeline/application-node=true --overwrite
-
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-api-srv=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-edge=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-idp=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-docker-registry=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-api-db=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-git=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-gitlab-db=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-git-sync=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-gitlab-reader=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-notifier=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-clair=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-docker-comp=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-search-elk-curator=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-search-elk=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-search-srv=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-heapster-elk=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-heapster=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-vm-monitor=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-monitoring-srv=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-billing-srv=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-redis=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-storage-lifecycle-service=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-dav=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-share-srv=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-run-policy-manager=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-storage-async-task-service=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/cp-tinyproxy=true --overwrite
+  kubectl label node "$_PRIMARY_NODE_NAME" cloud-pipeline/application-node=true --overwrite
 fi
 K8SBOOT
 

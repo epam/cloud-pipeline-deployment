@@ -7,7 +7,7 @@
 #     all, so unlike the built-in ones they have no "disable" state, only present or absent.
 locals {
   pre_reboot_sync_targets_all = merge(
-    { master = { instance_id = aws_instance.master.id, role = "master" } },
+    { for idx, id in aws_instance.master[*].id : "master-${idx}" => { instance_id = id, role = "master" } },
     { for idx, id in aws_instance.application[*].id : "application-${idx}" => { instance_id = id, role = "application" } }
   )
 

@@ -7,7 +7,10 @@ deployment_env  = "prod"
 
 vpc_id     = "vpc-xxxxxxxxxxxxxxxxx"
 subnet_ids = ["subnet-xxxxxxxxxxxxxxxxx"]
-external_access_security_group_ids = []
+
+# Leave unset to let the module create and manage its own main security group.
+# cluster_main_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+additional_security_group_ids = []
 
 # Built via packer/aws/application_node -- see ../../../packer/README.md
 ami_id = "ami-xxxxxxxxxxxxxxxxx"
@@ -15,9 +18,15 @@ ami_id = "ami-xxxxxxxxxxxxxxxxx"
 # Leave unset to let the module generate a key pair for you.
 # key_name = "my-existing-key-pair"
 
-master_node_instance_type      = "m6i.2xlarge"
-application_node_instance_type = "m5.xlarge"
-application_node_count         = 0
+master_node_instance_type = "m6i.2xlarge"
+# master_node_count = 1 is a single-master cluster (default). Set to an odd number >= 3 (e.g. 3)
+# for a highly-available control plane fronted by an internal NLB.
+master_node_count = 1
+# Additional control-plane nodes (master_node_count > 1) only run kubeadm/etcd/kube-apiserver,
+# not Cloud Pipeline services, so they can be much smaller/cheaper than master_node_instance_type.
+control_plane_node_instance_type = "m5.large"
+application_node_instance_type   = "m5.xlarge"
+application_node_count           = 0
 
 storage_type = "efs"
 

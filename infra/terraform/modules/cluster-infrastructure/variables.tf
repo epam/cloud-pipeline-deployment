@@ -43,28 +43,28 @@ variable "subnet_ids" {
   }
 }
 
-variable "external_access_security_group_ids" {
-  type        = list(string)
-  default     = []
-  description = "Additional, pre-existing security group IDs to attach to every node (e.g. to allow inbound access from a corporate network or a load balancer)."
+variable "cluster_main_security_group_id" {
+  type        = string
+  default     = null
+  description = "ID of an existing security group to use as this cluster's main security group -- attached to every node, the shared filesystem mount targets, and (for HA clusters) the control-plane load balancer -- instead of having the module create one. Leave unset (default) to have the module create and manage this security group itself (e.g. supply your own when you need one security group shared across intra-cluster traffic and corporate VPN access instead of two separate ones). internal_access_cidr_blocks and kube_api_access_cidr_blocks only apply to the module-created security group, so they're ignored when this is set."
 }
 
-variable "security_group_ids" {
+variable "additional_security_group_ids" {
   type        = list(string)
   default     = []
-  description = "IDs of existing security groups to attach to every node and the shared filesystem mount targets, instead of having the module create one (e.g. one for intra-cluster traffic plus another for corporate VPN access). Leave empty to have the module create its own -- internal_access_cidr_blocks and kube_api_access_cidr_blocks only apply to that module-created security group, so they're ignored when this is set."
+  description = "Additional, pre-existing security group IDs to attach to every node, on top of the main security group (created or supplied via cluster_main_security_group_id) -- e.g. to allow inbound access from a corporate network or a load balancer."
 }
 
 variable "internal_access_cidr_blocks" {
   type        = list(string)
   default     = null
-  description = "CIDR blocks allowed all-protocols ingress to the internal security group, in addition to the security group's own members. By default (left unset / null) the group is closed to anything outside itself: a single self-referencing all-all rule covers node-to-node and node-to-filesystem traffic, with no VPC-wide or internet access. Set this to open all-all access to additional CIDRs (e.g. the whole VPC, for multi-subnet layouts where not every subnet's traffic is guaranteed to carry this security group). Ignored when security_group_ids is set."
+  description = "CIDR blocks allowed all-protocols ingress to the internal security group, in addition to the security group's own members. By default (left unset / null) the group is closed to anything outside itself: a single self-referencing all-all rule covers node-to-node and node-to-filesystem traffic, with no VPC-wide or internet access. Set this to open all-all access to additional CIDRs (e.g. the whole VPC, for multi-subnet layouts where not every subnet's traffic is guaranteed to carry this security group). Ignored when cluster_main_security_group_id is set."
 }
 
 variable "kube_api_access_cidr_blocks" {
   type        = list(string)
   default     = []
-  description = "CIDR blocks allowed ingress to the Kubernetes API server port (6443) only. Use this when nodes outside the internal security group's membership (e.g. Cloud Pipeline run/worker nodes) need to reach kube-apiserver. Empty by default -- no additional access is opened. Ignored when security_group_ids is set."
+  description = "CIDR blocks allowed ingress to the Kubernetes API server port (6443) only. Use this when nodes outside the internal security group's membership (e.g. Cloud Pipeline run/worker nodes) need to reach kube-apiserver. Empty by default -- no additional access is opened. Ignored when cluster_main_security_group_id is set."
 }
 
 variable "iam_role_permissions_boundary_arn" {
@@ -100,22 +100,45 @@ variable "security_patch_schedule" {
   description = "systemd OnCalendar expression (e.g. \"Sun *-*-* 03:00:00\") to apply to the dnf-automatic security-patch timer on every already-running node, via SSM Run Command, in this apply -- without rebuilding the AMI or replacing instances (see packer/common/scripts/install_security_patches.sh for the AMI-build-time default). Left unset by default, which skips this entirely. Also skipped when var.enable_ssm_run_commands is false."
 }
 
+variable "master_node_count" {
+  type        = number
+  default     = 1
+  description = "Number of control-plane nodes. 1 (default) is a single-master cluster, unchanged from before. >1 provisions a highly-available, stacked-etcd control plane fronted by an internal Network Load Balancer: node index 0 runs 'kubeadm init' and is the only control-plane node that receives Cloud Pipeline platform-service labels (master_node_labels); nodes 1..N-1 join as additional, dedicated control-plane/etcd members (no CP service pods)."
+
+  validation {
+    condition     = var.master_node_count == 1 || var.master_node_count % 2 == 1
+    error_message = "master_node_count must be 1 (single master) or an odd number >= 3 (so etcd can maintain quorum)."
+  }
+}
+
 variable "master_node_instance_type" {
   type        = string
   default     = "m5.xlarge"
-  description = "EC2 instance type for the master node."
+  description = "EC2 instance type for the primary control-plane node (index 0), which also runs every Cloud Pipeline platform service. Ignored by additional control-plane nodes (master_node_count > 1) -- see control_plane_node_instance_type."
 }
 
 variable "master_node_volume_size" {
   type        = number
   default     = 100
-  description = "Root EBS volume size (GiB) for the master node."
+  description = "Root EBS volume size (GiB) for the primary control-plane node (index 0). Ignored by additional control-plane nodes (master_node_count > 1) -- see control_plane_node_volume_size."
+}
+
+variable "control_plane_node_instance_type" {
+  type        = string
+  default     = "m5.large"
+  description = "EC2 instance type for additional control-plane nodes (master_node_count > 1, index 1..N-1). These run only kubeadm/etcd/kube-apiserver -- no Cloud Pipeline service pods -- so they can be sized much smaller than master_node_instance_type. Unused when master_node_count = 1."
+}
+
+variable "control_plane_node_volume_size" {
+  type        = number
+  default     = 50
+  description = "Root EBS volume size (GiB) for additional control-plane nodes (master_node_count > 1, index 1..N-1). Unused when master_node_count = 1."
 }
 
 variable "master_node_labels" {
   type        = string
   default     = null
-  description = "Comma-separated key=value node labels applied to the master after kubeadm init (CP_MASTER_NODE_LABELS). When unset, the AMI's default full service label set is applied."
+  description = "Comma-separated key=value node labels applied to the primary control-plane node (index 0) after kubeadm init (CP_MASTER_NODE_LABELS). When unset, the AMI's default full service label set is applied. Never applied to additional control-plane nodes (master_node_count > 1), which are kept dedicated to control-plane/etcd duties."
 }
 
 variable "application_node_instance_type" {
