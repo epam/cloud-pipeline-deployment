@@ -131,7 +131,7 @@ Key `bootstrap.env` variables:
 | `CONTROL_PLANE_NODE_COUNT`                          | `0`                              | HA only: expected additional control-plane-nodes, counted the same way as `APPLICATION_NODE_COUNT`             |
 | `CP_KUBE_CONTROL_PLANE_ENDPOINT`                    | unset                            | HA only: load-balanced `host:port` set as kubeadm's `controlPlaneEndpoint` on the master                       |
 | `CP_MASTER_NODE_LABELS`                             | unset                            | Comma-separated `key=value` labels applied to master; unset = apply full default set; never applied to `control-plane-node`s |
-| `CP_APPLICATION_NODE_LABELS`                        | `cloud-pipeline/cp-api-srv=true` | Extra labels applied to application nodes at join time; `cloud-pipeline/application-node=true` is always added |
+| `CP_APPLICATION_NODE_LABELS`                        | full service label set (same as `CP_MASTER_NODE_LABELS`'s default) | Extra labels applied to application nodes at join time; `cloud-pipeline/application-node=true` is always added |
 | `CP_KUBE_JOIN_TIMEOUT`                              | `600`                            | Seconds an application node polls for join credentials                                                         |
 
 **Multi-node join flow:** master writes `K8S_JOIN_ENDPOINT`, `K8S_JOIN_TOKEN`, `K8S_JOIN_CA_CERT_HASH`,

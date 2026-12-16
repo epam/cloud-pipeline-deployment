@@ -125,7 +125,7 @@ module "helm_values" {
 | `master_node_count` | `1` | `1` = single master. An odd number `>= 3` provisions a highly-available control plane (stacked etcd) behind an internal NLB -- see [below](#ha-multi-master-control-plane). |
 | `control_plane_node_instance_type` / `control_plane_node_volume_size` | `m5.large` / `50` | Additional control-plane nodes (`master_node_count > 1`, index `1..N-1`). These run only kubeadm/etcd/kube-apiserver -- no Cloud Pipeline service pods -- so they're sized independently from (and typically much smaller/cheaper than) `master_node_instance_type` / `master_node_volume_size`. Unused when `master_node_count = 1`. |
 | `application_node_count` | `0` | Number of application nodes. |
-| `master_node_labels` / `application_node_labels` | unset / `cloud-pipeline/cp-api-srv=true` | Forwarded into `bootstrap.env` as `CP_MASTER_NODE_LABELS` / `CP_APPLICATION_NODE_LABELS` -- see [../README.md#node-labels](../README.md#node-labels). `master_node_labels` only ever applies to the primary control-plane node (index 0); additional control-plane nodes never receive platform-service labels. |
+| `master_node_labels` / `application_node_labels` | unset / full service label set | Forwarded into `bootstrap.env` as `CP_MASTER_NODE_LABELS` / `CP_APPLICATION_NODE_LABELS` -- see [../README.md#node-labels](../README.md#node-labels). Both default to the same full Cloud Pipeline service label set, so in HA clusters a surviving application node can take over CP's own services too if the primary goes down. `master_node_labels` only ever applies to the primary control-plane node (index 0); additional control-plane nodes never receive platform-service labels. |
 | `storage_type` | `efs` | `efs` or `fsx`. |
 | `create_s3_buckets` | `true` | Set `false` and supply `docker_registry_bucket_name` / `system_bucket_name` to reuse existing buckets instead. |
 | `s3_force_destroy` | `false` | Keep `false` in production -- `true` lets `terraform destroy` delete buckets that still hold data. |
@@ -313,6 +313,97 @@ next -- renewing/restarting more than one at once risks a quorum-wide outage.
 
 6. Repeat steps 2-5 for every other control-plane node. Application nodes need no action here --
    their kubelet client/serving certs rotate automatically (`rotateCertificates`, on by default).
+
+### Manual CA certificate rotation
+
+[Manual rotation of CA certificates](https://kubernetes.io/docs/tasks/tls/manual-rotation-of-ca-certificates/)
+-- kubeadm has no built-in command for this (unlike leaf-cert renewal above), it's far more
+involved, and should only be needed for a CA key compromise or hitting the long-lived
+`caCertificateValidityPeriod` (10 years by default). Summary:
+
+1. Back up `/etc/kubernetes/pki/` and all kubeconfigs on every control-plane node first.
+2. Generate new CA material (`ca.crt`/`ca.key`, `front-proxy-ca.crt`/`front-proxy-ca.key`) on one
+   control-plane node, then copy it to the others. Easiest: move the current files aside (kubeadm
+   reuses them if they're still there) and let kubeadm regenerate them with the same subject/
+   conventions it always uses:
+
+   ```bash
+   cd /etc/kubernetes/pki
+   sudo mv ca.crt ca.crt.old; sudo mv ca.key ca.key.old
+   sudo mv front-proxy-ca.crt front-proxy-ca.crt.old; sudo mv front-proxy-ca.key front-proxy-ca.key.old
+   sudo kubeadm init phase certs ca
+   sudo kubeadm init phase certs front-proxy-ca
+   ```
+
+   This cluster also has a third CA -- `etcd-ca` (stacked etcd) -- which the official guide doesn't
+   cover; rotate it the same way if ever needed: `sudo kubeadm init phase certs etcd-ca` after
+   moving aside `etcd/ca.crt`/`etcd/ca.key`. Alternatively, generate CA material with plain
+   `openssl`/`cfssl` instead (e.g. for a corporate PKI's CA):
+
+   ```bash
+   openssl genrsa -out ca.key 2048
+   openssl req -x509 -new -nodes -key ca.key -subj "/CN=kubernetes" -days 3650 -out ca.crt
+   openssl genrsa -out front-proxy-ca.key 2048
+   openssl req -x509 -new -nodes -key front-proxy-ca.key -subj "/CN=front-proxy-ca" -days 3650 -out front-proxy-ca.crt
+   ```
+3. Trust both the old and new CA at the same time (the key trick that avoids a hard outage):
+   `kube-controller-manager --root-ca-file`, `kube-apiserver --client-ca-file` /
+   `--kubelet-certificate-authority` / `--requestheader-client-ca-file`, `kube-scheduler
+   --client-ca-file`, and every kubeconfig's `certificate-authority-data` all become an old+new
+   bundle, then restart each component. kubeadm-specific gotcha: `--client-ca-file`/
+   `--cluster-signing-cert-file` can't be a bundle -- copy the new CA to a separate file for those
+   two flags ([kubeadm#1350](https://github.com/kubernetes/kubeadm/issues/1350)).
+
+   ```bash
+   cd /etc/kubernetes/pki
+   # old = the files renamed *.old in step 2; new = the freshly generated ca.crt/front-proxy-ca.crt
+   cat ca.crt.old ca.crt > ca-bundle.crt
+   cat front-proxy-ca.crt.old front-proxy-ca.crt > front-proxy-ca-bundle.crt
+   cp ca.crt ca-signing-only.crt   # new CA only, for the two flags that can't take a bundle
+
+   # static pod manifests auto-restart their pod on change -- no manual restart needed below.
+   # verify flag names first (they can shift between kubeadm versions):
+   #   grep -- '-ca-file\|certificate-authority' /etc/kubernetes/manifests/kube-*.yaml
+   sudo sed -i 's#--root-ca-file=.*#--root-ca-file=/etc/kubernetes/pki/ca-bundle.crt#' \
+     /etc/kubernetes/manifests/kube-controller-manager.yaml
+   sudo sed -i 's#--cluster-signing-cert-file=.*#--cluster-signing-cert-file=/etc/kubernetes/pki/ca-signing-only.crt#' \
+     /etc/kubernetes/manifests/kube-controller-manager.yaml
+   sudo sed -i 's#--client-ca-file=.*#--client-ca-file=/etc/kubernetes/pki/ca-bundle.crt#' \
+     /etc/kubernetes/manifests/kube-apiserver.yaml
+   sudo sed -i 's#--kubelet-certificate-authority=.*#--kubelet-certificate-authority=/etc/kubernetes/pki/ca-bundle.crt#' \
+     /etc/kubernetes/manifests/kube-apiserver.yaml
+   sudo sed -i 's#--requestheader-client-ca-file=.*#--requestheader-client-ca-file=/etc/kubernetes/pki/front-proxy-ca-bundle.crt#' \
+     /etc/kubernetes/manifests/kube-apiserver.yaml
+   sudo sed -i 's#--client-ca-file=.*#--client-ca-file=/etc/kubernetes/pki/ca-bundle.crt#' \
+     /etc/kubernetes/manifests/kube-scheduler.yaml
+
+   # every kubeconfig's certificate-authority-data -> base64 of the bundle
+   for f in /etc/kubernetes/admin.conf /etc/kubernetes/controller-manager.conf \
+            /etc/kubernetes/scheduler.conf /var/lib/kubelet/kubeconfig; do
+     sudo sed -i "s#certificate-authority-data:.*#certificate-authority-data: $(base64 -w0 ca-bundle.crt)#" "$f"
+   done
+   ```
+
+   Test this on a non-production cluster first -- flag names/paths above match a typical kubeadm
+   layout but can vary by version, and a typo here affects every control-plane node's trust.
+4. Wait for ServiceAccount token Secrets to pick up both CAs; restart in-cluster-config pods
+   (kube-proxy, CoreDNS) and confirm healthy.
+5. Roll the control-plane nodes one at a time: update each kubelet's CA trust and restart it,
+   restart `kube-apiserver` using new-CA-signed leaf certs (`apiserver.crt`,
+   `apiserver-kubelet-client.crt`, `front-proxy-client.crt`), restart `kube-scheduler`, check logs
+   for TLS errors before moving to the next node.
+6. Roll workload pods so they pick up the new trust bundle too -- annotate all
+   Deployments/DaemonSets/StatefulSets to trigger a rolling replacement, bounded by a
+   PodDisruptionBudget.
+7. Update the `cluster-info` ConfigMap in `kube-public` with the new CA (needed for any future
+   bootstrap-token joins).
+8. Drop the old CA from every bundle in step 3 once everything is confirmed healthy on the new CA
+   alone, and verify.
+
+This is why the official guide assumes an HA control plane: while both CAs are trusted (steps
+3-6), clients only see a brief reconnect as each apiserver restarts one at a time, since the other
+control-plane nodes stay reachable through the NLB the whole time. A single-apiserver cluster
+would see real downtime during that restart instead.
 
 ## Security patches and pre-reboot scripts
 

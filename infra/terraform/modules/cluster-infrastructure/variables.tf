@@ -166,8 +166,8 @@ variable "application_node_volume_size" {
 
 variable "application_node_labels" {
   type        = string
-  default     = "cloud-pipeline/cp-api-srv=true"
-  description = "Comma-separated key=value node labels registered by application nodes at kubelet join time (CP_APPLICATION_NODE_LABELS). cloud-pipeline/application-node=true is always added by the AMI and cannot be overridden."
+  default     = "cloud-pipeline/cp-api-srv=true,cloud-pipeline/cp-edge=true,cloud-pipeline/cp-idp=true,cloud-pipeline/cp-docker-registry=true,cloud-pipeline/cp-api-db=true,cloud-pipeline/cp-git=true,cloud-pipeline/cp-gitlab-db=true,cloud-pipeline/cp-git-sync=true,cloud-pipeline/cp-gitlab-reader=true,cloud-pipeline/cp-notifier=true,cloud-pipeline/cp-clair=true,cloud-pipeline/cp-docker-comp=true,cloud-pipeline/cp-search-elk-curator=true,cloud-pipeline/cp-search-elk=true,cloud-pipeline/cp-search-srv=true,cloud-pipeline/cp-heapster-elk=true,cloud-pipeline/cp-heapster=true,cloud-pipeline/cp-vm-monitor=true,cloud-pipeline/cp-monitoring-srv=true,cloud-pipeline/cp-billing-srv=true,cloud-pipeline/cp-redis=true,cloud-pipeline/cp-storage-lifecycle-service=true,cloud-pipeline/cp-dav=true,cloud-pipeline/cp-share-srv=true,cloud-pipeline/cp-run-policy-manager=true,cloud-pipeline/cp-storage-async-task-service=true,cloud-pipeline/cp-tinyproxy=true"
+  description = "Comma-separated key=value node labels registered by application nodes at kubelet join time (CP_APPLICATION_NODE_LABELS). Defaults to the same full service label set as master_node_labels. cloud-pipeline/application-node=true is always added by the AMI and cannot be overridden."
 }
 
 variable "pre_reboot_scripts" {

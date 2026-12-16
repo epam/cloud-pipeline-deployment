@@ -100,7 +100,10 @@ cat << 'BOOTSTRAPENV' > "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/bootstrap.en
 #
 # Extra node labels applied to application-nodes at kubelet registration time (comma-separated).
 # cloud-pipeline/application-node=true is always set and cannot be overridden here.
-# CP_APPLICATION_NODE_LABELS=cloud-pipeline/cp-api-srv=true
+# Default: the full set of Cloud Pipeline service labels (same set master-node gets by default)
+# -- so in HA clusters, a surviving application-node can take over CP's own services too, not
+# just the Kubernetes control plane, if the primary control-plane node goes down.
+# CP_APPLICATION_NODE_LABELS=cloud-pipeline/cp-api-srv=true,cloud-pipeline/cp-edge=true,...
 #
 # Node labels applied to the master-node after kubeadm init (comma-separated key=value pairs).
 # When set, only these labels are applied (cloud-pipeline/region is always set regardless).
@@ -231,7 +234,10 @@ if [ "${ROLE:-master-node}" = "application-node" ]; then
 
   # Set node labels via kubelet dropin before join so they are applied at node registration time.
   # CP_APPLICATION_NODE_LABELS can be set in bootstrap.env to override the default extra labels.
-  _CP_APPLICATION_NODE_LABELS="${CP_APPLICATION_NODE_LABELS:-cloud-pipeline/cp-api-srv=true}"
+  # Default is the full CP service label set (same as master-node's default) so a surviving
+  # application-node can take over CP's own services too if the primary goes down (HA clusters).
+  _CP_DEFAULT_SERVICE_LABELS="cloud-pipeline/cp-api-srv=true,cloud-pipeline/cp-edge=true,cloud-pipeline/cp-idp=true,cloud-pipeline/cp-docker-registry=true,cloud-pipeline/cp-api-db=true,cloud-pipeline/cp-git=true,cloud-pipeline/cp-gitlab-db=true,cloud-pipeline/cp-git-sync=true,cloud-pipeline/cp-gitlab-reader=true,cloud-pipeline/cp-notifier=true,cloud-pipeline/cp-clair=true,cloud-pipeline/cp-docker-comp=true,cloud-pipeline/cp-search-elk-curator=true,cloud-pipeline/cp-search-elk=true,cloud-pipeline/cp-search-srv=true,cloud-pipeline/cp-heapster-elk=true,cloud-pipeline/cp-heapster=true,cloud-pipeline/cp-vm-monitor=true,cloud-pipeline/cp-monitoring-srv=true,cloud-pipeline/cp-billing-srv=true,cloud-pipeline/cp-redis=true,cloud-pipeline/cp-storage-lifecycle-service=true,cloud-pipeline/cp-dav=true,cloud-pipeline/cp-share-srv=true,cloud-pipeline/cp-run-policy-manager=true,cloud-pipeline/cp-storage-async-task-service=true,cloud-pipeline/cp-tinyproxy=true"
+  _CP_APPLICATION_NODE_LABELS="${CP_APPLICATION_NODE_LABELS:-$_CP_DEFAULT_SERVICE_LABELS}"
   _CP_APPLICATION_NODE_LABELS_VALID=true
   IFS=',' read -ra _label_list <<< "$_CP_APPLICATION_NODE_LABELS"
   for _label in "${_label_list[@]}"; do
@@ -254,8 +260,8 @@ if [ "${ROLE:-master-node}" = "application-node" ]; then
     fi
   done
   if [ "$_CP_APPLICATION_NODE_LABELS_VALID" = false ]; then
-    echo "WARNING: CP_APPLICATION_NODE_LABELS has invalid entries; falling back to default 'cloud-pipeline/cp-api-srv=true'" >&2
-    _CP_APPLICATION_NODE_LABELS="cloud-pipeline/cp-api-srv=true"
+    echo "WARNING: CP_APPLICATION_NODE_LABELS has invalid entries; falling back to the default service label set" >&2
+    _CP_APPLICATION_NODE_LABELS="$_CP_DEFAULT_SERVICE_LABELS"
   fi
   echo "KUBELET_EXTRA_ARGS=--node-labels=cloud-pipeline/application-node=true,${_CP_APPLICATION_NODE_LABELS}" \
     >> /etc/sysconfig/kubelet

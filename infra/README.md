@@ -80,7 +80,7 @@ every other control-plane node is a `control-plane-node`.
 | `CONTROL_PLANE_NODE_COUNT`     | `0`                               | HA clusters only: number of additional control-plane-nodes expected. Counted the same way as `APPLICATION_NODE_COUNT` above.                                                     |
 | `CP_KUBE_CONTROL_PLANE_ENDPOINT` | unset                            | HA clusters only: load-balanced `host:port` set as kubeadm's `controlPlaneEndpoint` on the master. Leave unset for a single control-plane node.                                  |
 | `CP_MASTER_NODE_LABELS`        | unset                             | Comma-separated `key=value` labels applied to the master after `kubeadm init`. When unset the full default service label set is applied (see [Node labels](#node-labels)). Never applied to `control-plane-node`s. |
-| `CP_APPLICATION_NODE_LABELS`   | `cloud-pipeline/cp-api-srv=true`  | Extra labels applied to application nodes at kubelet registration time. `cloud-pipeline/application-node=true` is always prepended and cannot be overridden.                      |
+| `CP_APPLICATION_NODE_LABELS`   | full service label set (same as the master's default) | Extra labels applied to application nodes at kubelet registration time -- defaults to the same set `CP_MASTER_NODE_LABELS` applies by default, so in HA clusters a surviving application node can take over CP's own services too. `cloud-pipeline/application-node=true` is always prepended and cannot be overridden.                      |
 | `KUBE_DNS_NODE_SELECTOR_LABEL` | `node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=` | Node label(s) used to pin coredns pods to a node; a single `key=value` pins exactly, comma-separated values are OR'd via node affinity. |
 | `CP_KUBE_JOIN_TIMEOUT`         | `600`                             | Seconds an application node polls for join credentials before warning and continuing.                                                                                             |
 
@@ -98,7 +98,8 @@ APPLICATION_NODE_COUNT=2
 EOF
 ```
 
-**Application node:**
+**Application node** (leave `CP_APPLICATION_NODE_LABELS` unset for the default full service label
+set; set it explicitly, as below, to restrict this node to only a subset of services):
 
 ```bash
 #!/bin/bash
@@ -189,7 +190,7 @@ with the node at creation time, not applied post-join via `kubectl label`:
 
 ```
 cloud-pipeline/application-node=true   # always, cannot be overridden
-<CP_APPLICATION_NODE_LABELS>           # default: cloud-pipeline/cp-api-srv=true
+<CP_APPLICATION_NODE_LABELS>           # default: the full service label set (same as CP_MASTER_NODE_LABELS' default)
 ```
 
 ### Multi-node service placement example
