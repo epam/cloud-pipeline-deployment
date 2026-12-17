@@ -13,6 +13,7 @@ metadata:
   name: cp-node-reporter
   namespace: {{ include "lib.application.namespace" . }}
   labels:
+    k8s-app: cp-node-reporter
     cloud-pipeline/cp-node-reporter: "true"
     cloud-pipeline/core-component: "DaemonSet"
 spec:
@@ -24,6 +25,8 @@ spec:
       annotations:
         deploy-timestamp: "{{ now | date "2006-01-02_15:04:05" }}"
       labels:
+        # vm-monitor / cp-monitoring-srv look up these pods by name=<pod-name>
+        name: cp-node-reporter
         cloud-pipeline/cp-node-reporter: "true"
         cloud-pipeline/core-component: "DaemonSet"
     spec:
