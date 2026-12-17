@@ -4,15 +4,18 @@
 #   patch-coredns.sh [OPTIONS]
 #
 # Options:
-#   --node-selector-label <key>=<value>   Node selector label for coredns pod scheduling.
-#                                         Default: node-role.kubernetes.io/master=
+#   --node-selector-label <label>[,<label>...]   One or more key=value node labels for coredns
+#                                                 pod scheduling.Two or more, comma-separated, are OR'd via node
+#                                                 affinity instead -- coredns can schedule on any
+#                                                 node carrying at least one of them.
+#                                         Default: node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
 #   --dns-hosts-sync-image-version <ver>  Cloud Pipeline build version for the dns-hosts-sync image.
 #                                         Default: 0.17
 #
 # Examples:
 #   patch-coredns.sh
 #   patch-coredns.sh --node-selector-label node-role.kubernetes.io/master=
-#   patch-coredns.sh --node-selector-label node-role.kubernetes.io/master=true
+#   patch-coredns.sh --node-selector-label node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
 #   patch-coredns.sh --node-selector-label=kubernetes.io/hostname=my-node
 #   patch-coredns.sh --node-selector-label kubernetes.io/hostname=my-node
 #   patch-coredns.sh --dns-hosts-sync-image-version 0.17
@@ -20,7 +23,7 @@
 set -e
 
 _parse_args() {
-  _COREDNS_NODE_SELECTOR_LABEL="node-role.kubernetes.io/master="
+  _COREDNS_NODE_SELECTOR_LABEL="node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane="
   _DNS_HOSTS_SYNC_IMAGE_VERSION="0.17"
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -32,8 +35,6 @@ _parse_args() {
     esac
     shift
   done
-  _COREDNS_NODE_SELECTOR_KEY="${_COREDNS_NODE_SELECTOR_LABEL%%=*}"
-  _COREDNS_NODE_SELECTOR_VALUE="${_COREDNS_NODE_SELECTOR_LABEL#*=}"
   _DNS_HOSTS_SYNC_IMAGE="quay.io/lifescience/cloud-pipeline:dns-hosts-sync-${_DNS_HOSTS_SYNC_IMAGE_VERSION}"
 }
 
@@ -58,11 +59,28 @@ data:
   hosts: ""
 EOF
 
-# Pin coredns to the requested node(s), same as kube-dns previously.
-kubectl patch deployment coredns \
-            --namespace kube-system \
-            --type=merge \
-            -p="{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"${_COREDNS_NODE_SELECTOR_KEY}\":\"${_COREDNS_NODE_SELECTOR_VALUE}\"}}}}}"
+# Pin coredns to the requested node(s): a single label uses nodeSelector (AND match); multiple,
+# comma-separated labels are OR'd via node affinity instead.
+IFS=',' read -ra _COREDNS_NODE_SELECTOR_ENTRIES <<< "$_COREDNS_NODE_SELECTOR_LABEL"
+if [ "${#_COREDNS_NODE_SELECTOR_ENTRIES[@]}" -le 1 ]; then
+  _COREDNS_NODE_SELECTOR_KEY="${_COREDNS_NODE_SELECTOR_LABEL%%=*}"
+  _COREDNS_NODE_SELECTOR_VALUE="${_COREDNS_NODE_SELECTOR_LABEL#*=}"
+  kubectl patch deployment coredns \
+              --namespace kube-system \
+              --type=merge \
+              -p="{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"${_COREDNS_NODE_SELECTOR_KEY}\":\"${_COREDNS_NODE_SELECTOR_VALUE}\"}}}}}"
+else
+  _NODE_SELECTOR_TERMS=""
+  for _entry in "${_COREDNS_NODE_SELECTOR_ENTRIES[@]}"; do
+    _key="${_entry%%=*}"
+    _value="${_entry#*=}"
+    _NODE_SELECTOR_TERMS+="{\"matchExpressions\":[{\"key\":\"${_key}\",\"operator\":\"In\",\"values\":[\"${_value}\"]}]},"
+  done
+  kubectl patch deployment coredns \
+              --namespace kube-system \
+              --type=merge \
+              -p="{\"spec\":{\"template\":{\"spec\":{\"affinity\":{\"nodeAffinity\":{\"requiredDuringSchedulingIgnoredDuringExecution\":{\"nodeSelectorTerms\":[${_NODE_SELECTOR_TERMS%,}]}}}}}}}"
+fi
 
 # Wire up:
 #  - a "custom-hosts" emptyDir, merged every 5s from the static cp-dnsmasq-hosts ConfigMap and the
