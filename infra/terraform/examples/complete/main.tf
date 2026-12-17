@@ -14,11 +14,10 @@ module "cluster_infrastructure" {
   ami_id   = var.ami_id
   key_name = var.key_name
 
-  master_node_instance_type        = var.master_node_instance_type
-  master_node_count                = var.master_node_count
-  control_plane_node_instance_type = var.control_plane_node_instance_type
-  application_node_instance_type   = var.application_node_instance_type
-  application_node_count           = var.application_node_count
+  master_node_instance_type      = var.master_node_instance_type
+  master_node_count              = var.master_node_count
+  application_node_instance_type = var.application_node_instance_type
+  application_node_count         = var.application_node_count
 
   storage_type = var.storage_type
 
@@ -66,7 +65,7 @@ module "helm_values" {
 
   worker_node_amis = var.worker_node_amis
   # Defaults to the cluster's own main security group when unset, so worker/run nodes can reach
-  # the cluster (master API server, shared storage) even without an explicit override -- see the
-  # variable's own description.
+  # the cluster (control-plane API server, shared storage) even without an explicit override --
+  # see the variable's own description.
   worker_node_security_group_ids = coalesce(var.worker_node_security_group_ids, [module.cluster_infrastructure.cluster_main_security_group_id])
 }

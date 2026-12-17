@@ -56,16 +56,22 @@ all-comments skeleton. Supply real values by appending to it via **EC2 user data
 
 ### Node roles
 
+**"Master node" is this project's (and Kubernetes') term for a control-plane node** -- there are
+only two node roles: master and application. By default (no application nodes) every master node
+runs the full Cloud Pipeline platform-service stack on top of the Kubernetes control plane
+itself; add application nodes to move services off the control plane.
+
 | Role               | `ROLE` value                       | What first-boot does                                                                                                                   |
 |--------------------|-------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
-| Master             | `master-node` (default when unset) | Runs `kubeadm init`, applies Canal CNI, writes join credentials to the shared filesystem, applies node labels                         |
-| Control-plane (HA) | `control-plane-node`               | Mounts shared filesystem, polls for join credentials, runs `kubeadm join --control-plane` -- joins as an additional, dedicated control-plane/etcd member; no platform-service labels |
+| Master (primary) | `master-node` (default when unset) | Runs `kubeadm init`, applies Canal CNI, writes join credentials to the shared filesystem, applies node labels                         |
+| Master (HA, additional) | `control-plane-node`         | Mounts shared filesystem, polls for join credentials, runs `kubeadm join --control-plane` -- joins as an additional control-plane/etcd member, applies the same platform-service labels as the primary |
 | Application        | `application-node`                 | Mounts shared filesystem, polls for join credentials, runs `kubeadm join`, registers node labels via kubelet                         |
 
 `control-plane-node` is only used for a highly-available (multi-master) cluster -- see
 [terraform/README.md#ha-multi-master-control-plane](terraform/README.md#ha-multi-master-control-plane)
-for the Terraform-managed path (`master_node_count`). There is always exactly one `master-node`;
-every other control-plane node is a `control-plane-node`.
+for the Terraform-managed path (`master_node_count`). There is always exactly one
+`master-node`; every other master node (together they form the HA control plane) is a
+`control-plane-node`.
 
 ### `bootstrap.env` — variable reference
 
@@ -79,8 +85,8 @@ every other control-plane node is a `control-plane-node`.
 | `APPLICATION_NODE_COUNT`       | `0`                               | Number of application nodes expected. Master removes join credentials as soon as this many nodes (plus any `CONTROL_PLANE_NODE_COUNT`) have joined. Falls back to a 2-hour cleanup timer if the count is never reached. |
 | `CONTROL_PLANE_NODE_COUNT`     | `0`                               | HA clusters only: number of additional control-plane-nodes expected. Counted the same way as `APPLICATION_NODE_COUNT` above.                                                     |
 | `CP_KUBE_CONTROL_PLANE_ENDPOINT` | unset                            | HA clusters only: load-balanced `host:port` set as kubeadm's `controlPlaneEndpoint` on the master. Leave unset for a single control-plane node.                                  |
-| `CP_MASTER_NODE_LABELS`        | unset                             | Comma-separated `key=value` labels applied to the master after `kubeadm init`. When unset the full default service label set is applied (see [Node labels](#node-labels)). Never applied to `control-plane-node`s. |
-| `CP_APPLICATION_NODE_LABELS`   | full service label set (same as the master's default) | Extra labels applied to application nodes at kubelet registration time -- defaults to the same set `CP_MASTER_NODE_LABELS` applies by default, so in HA clusters a surviving application node can take over CP's own services too. `cloud-pipeline/application-node=true` is always prepended and cannot be overridden.                      |
+| `CP_MASTER_NODE_LABELS` | unset                             | Comma-separated `key=value` labels applied to every master node -- the primary `master-node` after `kubeadm init`, and every additional `control-plane-node` after it joins. When unset the full default service label set is applied (see [Node labels](#node-labels)). |
+| `CP_APPLICATION_NODE_LABELS`   | full service label set (same as the master default) | Extra labels applied to application nodes at kubelet registration time -- defaults to the same set `CP_MASTER_NODE_LABELS` applies by default, so in HA clusters a surviving application node can take over CP's own services too. `cloud-pipeline/application-node=true` is always prepended and cannot be overridden.                      |
 | `KUBE_DNS_NODE_SELECTOR_LABEL` | `node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=` | Node label(s) used to pin coredns pods to a node; a single `key=value` pins exactly, comma-separated values are OR'd via node affinity. |
 | `CP_KUBE_JOIN_TIMEOUT`         | `600`                             | Seconds an application node polls for join credentials before warning and continuing.                                                                                             |
 
@@ -121,7 +127,8 @@ credentials there after `kubeadm init`; the other nodes poll until the `ready.tx
 appears, then source the credentials and join. Control-plane-nodes follow the same flow as
 application nodes below, except they run `kubeadm join --control-plane --certificate-key
 $K8S_JOIN_CERTIFICATE_KEY` (also written to `join.env`, via `kubeadm init --upload-certs`)
-instead of a plain worker `kubeadm join`, and receive no node labels.
+instead of a plain worker `kubeadm join`, and apply `$CP_MASTER_NODE_LABELS` to
+themselves after joining (same label set the primary applies, by default).
 
 ```
 Master node                              Application node(s)
@@ -159,12 +166,13 @@ kube-join-watcher.service polls:
 
 Node labels control which Kubernetes nodes each Cloud Pipeline service is scheduled on.
 
-### Master node
+### Master nodes
 
-`cloud-pipeline/region=<region>` is always applied unconditionally.
+`cloud-pipeline/region=<region>` is always applied unconditionally, to the primary only.
 
-When `CP_MASTER_NODE_LABELS` is **unset**, the full default set is applied with
-`kubectl label nodes --all` after `kubeadm init`:
+When `CP_MASTER_NODE_LABELS` is **unset**, the full default set is applied to every master node
+(primary via `kubectl label` after `kubeadm init`, additional `control-plane-node`s the same way
+after they join):
 
 ```
 cloud-pipeline/cp-api-srv=true                    cloud-pipeline/cp-edge=true
@@ -180,8 +188,9 @@ cloud-pipeline/cp-share-srv=true                  cloud-pipeline/application-nod
 (and others)
 ```
 
-When `CP_MASTER_NODE_LABELS` **is set**, only those labels are applied (plus `cloud-pipeline/region`).
-Use this in a multi-node cluster to restrict which services land on the master.
+When `CP_MASTER_NODE_LABELS` **is set**, only those labels are applied to every master node
+(plus `cloud-pipeline/region` on the primary). Use this in a multi-node cluster to restrict
+which services land on the control plane.
 
 ### Application nodes
 

@@ -105,10 +105,14 @@ cat << 'BOOTSTRAPENV' > "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/bootstrap.en
 # just the Kubernetes control plane, if the primary control-plane node goes down.
 # CP_APPLICATION_NODE_LABELS=cloud-pipeline/cp-api-srv=true,cloud-pipeline/cp-edge=true,...
 #
-# Node labels applied to the master-node after kubeadm init (comma-separated key=value pairs).
-# When set, only these labels are applied (cloud-pipeline/region is always set regardless).
-# When unset, the full default set of service labels is applied.
-# Only ever applied to master-node itself, never to other control-plane-nodes.
+# Node labels applied to every master node (comma-separated key=value pairs) -- the primary
+# master-node after kubeadm init, plus every additional control-plane-node after it joins;
+# together they form the Kubernetes control plane. cloud-pipeline/region is always additionally
+# set on the primary master-node regardless.
+# When set, only these labels are applied. When unset, the full default set of Cloud Pipeline
+# service labels is applied -- so by default every master (control-plane) node can run every CP
+# service; add application-nodes and narrow this (and CP_APPLICATION_NODE_LABELS) to spread
+# services out.
 # CP_MASTER_NODE_LABELS=cloud-pipeline/cp-api-srv=true,cloud-pipeline/cp-edge=true
 #
 # Node selector label(s) (key=value, comma-separated = OR'd) used to pin coredns to a node.
@@ -374,6 +378,52 @@ if [ "${ROLE:-master-node}" = "control-plane-node" ]; then
   mkdir -p /root/.kube
   \cp /etc/kubernetes/admin.conf /root/.kube/config
   chmod 600 /root/.kube/config
+
+  # Apply the same CP service labels as master-node, to this node only (self-hostname, no
+  # race with other nodes still joining) -- see CP_MASTER_NODE_LABELS in bootstrap.env.
+  _JOINED_NODE_NAME="$(hostname)"
+  _CP_DEFAULT_SERVICE_LABELS="cloud-pipeline/cp-api-srv=true,cloud-pipeline/cp-edge=true,cloud-pipeline/cp-idp=true,cloud-pipeline/cp-docker-registry=true,cloud-pipeline/cp-api-db=true,cloud-pipeline/cp-git=true,cloud-pipeline/cp-gitlab-db=true,cloud-pipeline/cp-git-sync=true,cloud-pipeline/cp-gitlab-reader=true,cloud-pipeline/cp-notifier=true,cloud-pipeline/cp-clair=true,cloud-pipeline/cp-docker-comp=true,cloud-pipeline/cp-search-elk-curator=true,cloud-pipeline/cp-search-elk=true,cloud-pipeline/cp-search-srv=true,cloud-pipeline/cp-heapster-elk=true,cloud-pipeline/cp-heapster=true,cloud-pipeline/cp-vm-monitor=true,cloud-pipeline/cp-monitoring-srv=true,cloud-pipeline/cp-billing-srv=true,cloud-pipeline/cp-redis=true,cloud-pipeline/cp-storage-lifecycle-service=true,cloud-pipeline/cp-dav=true,cloud-pipeline/cp-share-srv=true,cloud-pipeline/cp-run-policy-manager=true,cloud-pipeline/cp-storage-async-task-service=true,cloud-pipeline/cp-tinyproxy=true"
+
+  if [ -n "${CP_MASTER_NODE_LABELS:-}" ]; then
+    _CP_MASTER_NODE_LABELS_VALID=true
+    IFS=',' read -ra _label_list <<< "$CP_MASTER_NODE_LABELS"
+    for _label in "${_label_list[@]}"; do
+      _label_key="${_label%%=*}"
+      _label_val="${_label#*=}"
+      if [ "$_label_key" = "$_label" ]; then
+        echo "WARNING: CP_MASTER_NODE_LABELS: '${_label}' is missing '=' separator, skipping" >&2
+        _CP_MASTER_NODE_LABELS_VALID=false
+        continue
+      fi
+      if ! echo "$_label_key" | grep -qE '^([a-zA-Z0-9][a-zA-Z0-9._-]{0,251}[a-zA-Z0-9]/)?[a-zA-Z0-9][a-zA-Z0-9._-]{0,61}[a-zA-Z0-9]$|^[a-zA-Z0-9]$'; then
+        echo "WARNING: CP_MASTER_NODE_LABELS: key '${_label_key}' contains invalid characters or format, skipping" >&2
+        _CP_MASTER_NODE_LABELS_VALID=false
+        continue
+      fi
+      if [ -n "$_label_val" ] && ! echo "$_label_val" | grep -qE '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,61}[a-zA-Z0-9]$|^[a-zA-Z0-9]$'; then
+        echo "WARNING: CP_MASTER_NODE_LABELS: value '${_label_val}' for key '${_label_key}' contains invalid characters, skipping" >&2
+        _CP_MASTER_NODE_LABELS_VALID=false
+        continue
+      fi
+    done
+    if [ "$_CP_MASTER_NODE_LABELS_VALID" = false ]; then
+      echo "WARNING: CP_MASTER_NODE_LABELS has invalid entries; falling back to default labels" >&2
+      CP_MASTER_NODE_LABELS=""
+    fi
+  fi
+
+  if [ -n "${CP_MASTER_NODE_LABELS:-}" ]; then
+    echo "Applying custom control-plane-node labels: ${CP_MASTER_NODE_LABELS}"
+    IFS=',' read -ra _label_list <<< "$CP_MASTER_NODE_LABELS"
+    for _label in "${_label_list[@]}"; do
+      kubectl label node "$_JOINED_NODE_NAME" "$_label" --overwrite
+    done
+  else
+    IFS=',' read -ra _label_list <<< "$_CP_DEFAULT_SERVICE_LABELS"
+    for _label in "${_label_list[@]}"; do
+      kubectl label node "$_JOINED_NODE_NAME" "$_label" --overwrite
+    done
+  fi
 
   exit 0
 fi

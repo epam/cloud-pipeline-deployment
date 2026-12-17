@@ -1,10 +1,12 @@
 # Terraform: Cloud Pipeline cluster infrastructure
 
-Reusable Terraform for the AWS infrastructure described in [../README.md](../README.md): one or
-more control-plane nodes (the first one also runs platform services) and zero or more application
-nodes, all booted from the AMI built in [packer](../../packer/README.md), joined via `kubeadm`
-(not EKS), sharing an EFS or FSx for Lustre filesystem. `master_node_count` (default `1`) switches
-between a single master and a highly-available, multi-master control plane -- see
+Reusable Terraform for the AWS infrastructure described in [../README.md](../README.md). **Master
+node is this module's (and Kubernetes') term for a control-plane node** -- there are only two node
+roles: one or more master nodes (every one of them also runs platform services, by default) and
+zero or more application nodes to move services off the control plane, all booted from the AMI
+built in [packer](../../packer/README.md), joined via `kubeadm` (not EKS), sharing an EFS or FSx
+for Lustre filesystem. `master_node_count` (default `1`) switches between a single master and a
+highly-available, multi-master control plane -- see
 [HA (multi-master) control plane](#ha-multi-master-control-plane) below.
 
 Modeled after the structure and conventions of
@@ -95,9 +97,9 @@ module "cluster_infrastructure" {
 module "helm_values" {
   source = "git::https://github.com/epam/cloud-pipeline-deployment//infra/terraform/modules/helm-deployment-values?ref=<tag-or-commit>"
 
-  aws_region                  = "us-east-1"
-  deployment_id               = module.cluster_infrastructure.deployment_id
-  master_node_private_ip      = module.cluster_infrastructure.control_plane_host
+  aws_region                     = "us-east-1"
+  deployment_id                  = module.cluster_infrastructure.deployment_id
+  master_node_private_ip  = module.cluster_infrastructure.control_plane_host
   kms_key_arn                 = module.cluster_infrastructure.kms_key_arn
   ssh_key_name                = module.cluster_infrastructure.ssh_key_name
   s3_via_sts_role_arn         = module.cluster_infrastructure.s3_via_sts_role_arn
@@ -118,14 +120,13 @@ module "helm_values" {
 | Name | Default | Description |
 |---|---|---|
 | `deployment_name`, `deployment_env` | — (required) | Combined into the prefix used for every created resource's name. |
-| `vpc_id`, `subnet_ids` | — (required) | Network placement. The master node and EFS mount targets start at the first subnet; application nodes spread round-robin across all of them. |
+| `vpc_id`, `subnet_ids` | — (required) | Network placement. The primary master node and EFS mount targets start at the first subnet; the remaining nodes spread round-robin across all of them. |
 | `ami_id` | — (required) | AMI from the `packer` build. |
 | `key_name` | generates one | Existing EC2 key pair name. Leave unset to have the module create one -- the private key is then returned via the sensitive `generated_ssh_private_key_pem` output. |
-| `master_node_instance_type` / `application_node_instance_type` | `m5.xlarge` / `m5.2xlarge` | Applies to the primary control-plane node (index 0) and application nodes, respectively. |
+| `master_node_instance_type` / `master_node_volume_size` | `m5.xlarge` / `100` | Applies to every master node alike (there's no separate sizing for the primary vs. additional ones) -- every one of them runs the full Cloud Pipeline platform-service stack by default, so size accordingly. |
 | `master_node_count` | `1` | `1` = single master. An odd number `>= 3` provisions a highly-available control plane (stacked etcd) behind an internal NLB -- see [below](#ha-multi-master-control-plane). |
-| `control_plane_node_instance_type` / `control_plane_node_volume_size` | `m5.large` / `50` | Additional control-plane nodes (`master_node_count > 1`, index `1..N-1`). These run only kubeadm/etcd/kube-apiserver -- no Cloud Pipeline service pods -- so they're sized independently from (and typically much smaller/cheaper than) `master_node_instance_type` / `master_node_volume_size`. Unused when `master_node_count = 1`. |
-| `application_node_count` | `0` | Number of application nodes. |
-| `master_node_labels` / `application_node_labels` | unset / full service label set | Forwarded into `bootstrap.env` as `CP_MASTER_NODE_LABELS` / `CP_APPLICATION_NODE_LABELS` -- see [../README.md#node-labels](../README.md#node-labels). Both default to the same full Cloud Pipeline service label set, so in HA clusters a surviving application node can take over CP's own services too if the primary goes down. `master_node_labels` only ever applies to the primary control-plane node (index 0); additional control-plane nodes never receive platform-service labels. |
+| `application_node_instance_type` / `application_node_count` | `m5.2xlarge` / `0` | Add application nodes to move Cloud Pipeline services off the control plane instead of sizing control-plane nodes down. |
+| `master_node_labels` / `application_node_labels` | full service label set (both) | Forwarded into `bootstrap.env` as `CP_MASTER_NODE_LABELS` / `CP_APPLICATION_NODE_LABELS` -- see [../README.md#node-labels](../README.md#node-labels). Both default to the same full Cloud Pipeline service label set, so by default (`application_node_count = 0`) every master node can run every CP service, and in HA clusters a surviving master node or application node can take over CP's own services too if another one goes down. `master_node_labels` applies to every master node alike -- primary and additional. |
 | `storage_type` | `efs` | `efs` or `fsx`. |
 | `create_s3_buckets` | `true` | Set `false` and supply `docker_registry_bucket_name` / `system_bucket_name` to reuse existing buckets instead. |
 | `s3_force_destroy` | `false` | Keep `false` in production -- `true` lets `terraform destroy` delete buckets that still hold data. |
@@ -158,8 +159,8 @@ Full reference: [`modules/helm-deployment-values/variables.tf`](modules/helm-dep
 
 | Module | Name | Description |
 |---|---|---|
-| `cluster_infrastructure` | `master_node_ssm_session_command` | Ready-to-run `aws ssm start-session` command for the primary (index 0) control-plane node. |
-| `cluster_infrastructure` | `master_node_ids` / `master_node_private_ips` | Instance IDs / private IPs of every control-plane node (index 0 is the primary). |
+| `cluster_infrastructure` | `master_node_ssm_session_command` | Ready-to-run `aws ssm start-session` command for the primary (index 0) master node. |
+| `cluster_infrastructure` | `master_node_ids` / `master_node_private_ips` | Instance IDs / private IPs of every master node (index 0 is the primary). |
 | `cluster_infrastructure` | `control_plane_host` | Host (no port) cluster clients should use to reach kube-apiserver -- the HA load balancer's DNS name when `master_node_count > 1`, otherwise the primary master's private IP. Feeds `helm_values`'s `master_node_private_ip` input in `examples/complete`. |
 | `cluster_infrastructure` | `cluster_main_security_group_id` / `security_group_ids` | ID of the cluster's main security group (created, or supplied via `cluster_main_security_group_id`), singular and as a single-element list (the latter for backward compatibility with `helm_values`'s `security_group_ids` input). |
 | `cluster_infrastructure` | `docker_registry_bucket_name`, `system_bucket_name` | S3 buckets to reference from `helm/values.yaml`. |
@@ -240,13 +241,13 @@ Setting `master_node_count` to an odd number `>= 3` (3 is the typical choice) sw
   apply` time) because kubeadm bakes it into the API server cert's SANs at that point -- certs are
   only generated once, not reissued later, and every control-plane node shares the same certs via
   `--upload-certs`.
-- Only the primary control-plane node (index 0) runs `kubeadm init` and ever receives Cloud
-  Pipeline platform-service labels (`master_node_labels`, or the AMI's default label set).
-  Nodes `1..N-1` join as additional, dedicated control-plane/etcd members
-  (`kubeadm join --control-plane`, `ROLE=control-plane-node` in `bootstrap.env`) and run no CP
-  service pods -- matching standard kubeadm HA guidance of keeping failover control-plane nodes
-  lean. See [../README.md#node-roles](../README.md#node-roles) for the full role/bootstrap.env
-  reference.
+- Only the primary control-plane node (index 0) runs `kubeadm init`; nodes `1..N-1` join as
+  additional control-plane/etcd members (`kubeadm join --control-plane`, `ROLE=control-plane-node`
+  in `bootstrap.env`). There are only two node roles in this module -- control-plane and
+  application -- so every control-plane node, primary and additional alike, receives the same
+  Cloud Pipeline platform-service labels (`master_node_labels`, or the AMI's default label
+  set) by default; any one of them can run the full service set. See
+  [../README.md#node-roles](../README.md#node-roles) for the full role/bootstrap.env reference.
 - The existing EFS-based join-credential exchange (`/opt/.temp_kube_join/`) that application
   nodes already use is reused for control-plane joins too, extended with the
   `kubeadm init --upload-certs` certificate key.

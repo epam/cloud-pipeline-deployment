@@ -19,14 +19,14 @@ ami_id = "ami-xxxxxxxxxxxxxxxxx"
 # key_name = "my-existing-key-pair"
 
 master_node_instance_type = "m6i.2xlarge"
-# master_node_count = 1 is a single-master cluster (default). Set to an odd number >= 3 (e.g. 3)
-# for a highly-available control plane fronted by an internal NLB.
+# master_node_count = 1 is a single-master cluster (default). Master node is this module's term
+# for a control-plane node. Set to an odd number >= 3 (e.g. 3) for a highly-available control
+# plane fronted by an internal NLB. There are only two node roles in this module -- master and
+# application -- and every master node runs the full set of Cloud Pipeline services by default
+# (see master_node_labels in the module), so size master_node_instance_type accordingly.
 master_node_count = 1
-# Additional control-plane nodes (master_node_count > 1) only run kubeadm/etcd/kube-apiserver,
-# not Cloud Pipeline services, so they can be much smaller/cheaper than master_node_instance_type.
-control_plane_node_instance_type = "m5.large"
-application_node_instance_type   = "m5.xlarge"
-application_node_count           = 0
+application_node_instance_type = "m5.xlarge"
+application_node_count         = 0
 
 storage_type = "efs"
 

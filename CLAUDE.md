@@ -130,7 +130,7 @@ Key `bootstrap.env` variables:
 | `APPLICATION_NODE_COUNT`                            | `0`                              | Expected application nodes; master cleans up join credentials when reached, along with any `CONTROL_PLANE_NODE_COUNT` (2h fallback) |
 | `CONTROL_PLANE_NODE_COUNT`                          | `0`                              | HA only: expected additional control-plane-nodes, counted the same way as `APPLICATION_NODE_COUNT`             |
 | `CP_KUBE_CONTROL_PLANE_ENDPOINT`                    | unset                            | HA only: load-balanced `host:port` set as kubeadm's `controlPlaneEndpoint` on the master                       |
-| `CP_MASTER_NODE_LABELS`                             | unset                            | Comma-separated `key=value` labels applied to master; unset = apply full default set; never applied to `control-plane-node`s |
+| `CP_MASTER_NODE_LABELS`                             | unset                            | Comma-separated `key=value` labels applied to every master node (the primary `master-node` and every additional `control-plane-node`); unset = apply full default set |
 | `CP_APPLICATION_NODE_LABELS`                        | full service label set (same as `CP_MASTER_NODE_LABELS`'s default) | Extra labels applied to application nodes at join time; `cloud-pipeline/application-node=true` is always added |
 | `CP_KUBE_JOIN_TIMEOUT`                              | `600`                            | Seconds an application node polls for join credentials                                                         |
 
@@ -138,13 +138,16 @@ Key `bootstrap.env` variables:
 `K8S_JOIN_CERTIFICATE_KEY` (HA only, from `kubeadm init --upload-certs`) plus `admin.conf` into
 `/opt/.temp_kube_join/` on the shared EFS, then touches `ready.txt`. Application nodes poll for
 `ready.txt` then run `kubeadm join`; `control-plane-node`s (HA only) run `kubeadm join --control-plane
---certificate-key $K8S_JOIN_CERTIFICATE_KEY` instead. `kube-join-watcher.service` on the master deletes
-the join credentials and the bootstrap token Secret once all expected nodes have joined (or after 2h).
+--certificate-key $K8S_JOIN_CERTIFICATE_KEY` instead, then apply `$CP_MASTER_NODE_LABELS` to
+themselves, same as the master. `kube-join-watcher.service` on the master deletes the join credentials
+and the bootstrap token Secret once all expected nodes have joined (or after 2h).
 
 Node labels drive pod scheduling — every Cloud Pipeline service uses a `nodeSelector` matching
-`cloud-pipeline/<service-name>=true`. In a single-node cluster the default master labels cover all services.
-For multi-node clusters, set `CP_MASTER_NODE_LABELS` and `CP_APPLICATION_NODE_LABELS` explicitly to distribute
-services across nodes.
+`cloud-pipeline/<service-name>=true`. "Master node" is this project's term for a control-plane
+node, and there are only two node roles -- master and application -- so by default every master
+node carries the full label set, and a single-node cluster (or every node of an HA control plane)
+covers all services out of the box. For multi-node clusters, set `CP_MASTER_NODE_LABELS` and
+`CP_APPLICATION_NODE_LABELS` explicitly to distribute services across nodes instead.
 
 Monitor first-boot progress:
 

@@ -32,7 +32,7 @@ locals {
     application_node_count   = var.application_node_count
     control_plane_node_count = local.control_plane_node_count
     control_plane_endpoint   = local.control_plane_endpoint
-    master_node_labels       = var.master_node_labels != null ? var.master_node_labels : ""
+    master_node_labels       = var.master_node_labels
   })
 
   control_plane_node_userdata = templatefile("${path.module}/templates/control_plane_node_userdata.sh.tpl", {
@@ -40,6 +40,7 @@ locals {
     storage_id         = local.shared_storage_id
     storage_dns_name   = local.shared_storage_dns_name
     storage_mount_name = local.shared_storage_mount_name
+    master_node_labels = var.master_node_labels
   })
 
   application_node_userdata = templatefile("${path.module}/templates/application_node_userdata.sh.tpl", {

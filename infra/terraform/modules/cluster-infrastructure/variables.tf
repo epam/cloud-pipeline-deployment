@@ -35,7 +35,7 @@ variable "vpc_id" {
 
 variable "subnet_ids" {
   type        = list(string)
-  description = "Subnet IDs used for the master node, application nodes and shared filesystem mount targets. The master node and EFS mount targets are placed starting from the first subnet; application nodes are spread round-robin across all of them."
+  description = "Subnet IDs used for control-plane nodes, application nodes and shared filesystem mount targets. The primary control-plane node and EFS mount targets are placed starting from the first subnet; the remaining nodes are spread round-robin across all of them."
 
   validation {
     condition     = length(var.subnet_ids) > 0
@@ -79,7 +79,7 @@ variable "iam_role_permissions_boundary_arn" {
 
 variable "ami_id" {
   type        = string
-  description = "AMI ID to launch the master and application nodes from (built via packer/aws/application_node)."
+  description = "AMI ID to launch the control-plane and application nodes from (built via packer/aws/application_node)."
 }
 
 variable "key_name" {
@@ -103,7 +103,7 @@ variable "security_patch_schedule" {
 variable "master_node_count" {
   type        = number
   default     = 1
-  description = "Number of control-plane nodes. 1 (default) is a single-master cluster, unchanged from before. >1 provisions a highly-available, stacked-etcd control plane fronted by an internal Network Load Balancer: node index 0 runs 'kubeadm init' and is the only control-plane node that receives Cloud Pipeline platform-service labels (master_node_labels); nodes 1..N-1 join as additional, dedicated control-plane/etcd members (no CP service pods)."
+  description = "Number of master nodes -- master node is this module's (and Kubernetes') term for a control-plane node. 1 (default) is a single-master cluster, unchanged from before. >1 provisions a highly-available, stacked-etcd control plane fronted by an internal Network Load Balancer: node index 0 runs 'kubeadm init', nodes 1..N-1 join as additional master/etcd members (kubeadm join --control-plane). There are only two node roles in this module -- master nodes (together forming the control plane) and application nodes -- and every master node receives the same Cloud Pipeline platform-service labels (master_node_labels) by default, so any one of them can run the full set of services."
 
   validation {
     condition     = var.master_node_count == 1 || var.master_node_count % 2 == 1
@@ -114,31 +114,19 @@ variable "master_node_count" {
 variable "master_node_instance_type" {
   type        = string
   default     = "m5.xlarge"
-  description = "EC2 instance type for the primary control-plane node (index 0), which also runs every Cloud Pipeline platform service. Ignored by additional control-plane nodes (master_node_count > 1) -- see control_plane_node_instance_type."
+  description = "EC2 instance type for every master node. By default (application_node_count = 0) these nodes run every Cloud Pipeline platform service on top of the control plane itself, so size accordingly; add application nodes instead of sizing this down if you want to move services off the control plane."
 }
 
 variable "master_node_volume_size" {
   type        = number
   default     = 100
-  description = "Root EBS volume size (GiB) for the primary control-plane node (index 0). Ignored by additional control-plane nodes (master_node_count > 1) -- see control_plane_node_volume_size."
-}
-
-variable "control_plane_node_instance_type" {
-  type        = string
-  default     = "m5.large"
-  description = "EC2 instance type for additional control-plane nodes (master_node_count > 1, index 1..N-1). These run only kubeadm/etcd/kube-apiserver -- no Cloud Pipeline service pods -- so they can be sized much smaller than master_node_instance_type. Unused when master_node_count = 1."
-}
-
-variable "control_plane_node_volume_size" {
-  type        = number
-  default     = 50
-  description = "Root EBS volume size (GiB) for additional control-plane nodes (master_node_count > 1, index 1..N-1). Unused when master_node_count = 1."
+  description = "Root EBS volume size (GiB) for every master node."
 }
 
 variable "master_node_labels" {
   type        = string
-  default     = null
-  description = "Comma-separated key=value node labels applied to the primary control-plane node (index 0) after kubeadm init (CP_MASTER_NODE_LABELS). When unset, the AMI's default full service label set is applied. Never applied to additional control-plane nodes (master_node_count > 1), which are kept dedicated to control-plane/etcd duties."
+  default     = "cloud-pipeline/cp-api-srv=true,cloud-pipeline/cp-edge=true,cloud-pipeline/cp-idp=true,cloud-pipeline/cp-docker-registry=true,cloud-pipeline/cp-api-db=true,cloud-pipeline/cp-git=true,cloud-pipeline/cp-gitlab-db=true,cloud-pipeline/cp-git-sync=true,cloud-pipeline/cp-gitlab-reader=true,cloud-pipeline/cp-notifier=true,cloud-pipeline/cp-clair=true,cloud-pipeline/cp-docker-comp=true,cloud-pipeline/cp-search-elk-curator=true,cloud-pipeline/cp-search-elk=true,cloud-pipeline/cp-search-srv=true,cloud-pipeline/cp-heapster-elk=true,cloud-pipeline/cp-heapster=true,cloud-pipeline/cp-vm-monitor=true,cloud-pipeline/cp-monitoring-srv=true,cloud-pipeline/cp-billing-srv=true,cloud-pipeline/cp-redis=true,cloud-pipeline/cp-storage-lifecycle-service=true,cloud-pipeline/cp-dav=true,cloud-pipeline/cp-share-srv=true,cloud-pipeline/cp-run-policy-manager=true,cloud-pipeline/cp-storage-async-task-service=true,cloud-pipeline/cp-tinyproxy=true"
+  description = "Comma-separated key=value node labels applied to every master node (CP_MASTER_NODE_LABELS). Defaults to the same full service label set as application_node_labels -- every master node runs every CP service by default, since application_node_count defaults to 0. Set application_node_count > 0 and narrow this (and application_node_labels) to spread services across nodes instead."
 }
 
 variable "application_node_instance_type" {

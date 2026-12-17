@@ -8,4 +8,7 @@ CP_STORAGE_ID=${storage_id}
 CP_STORAGE_LUSTRE_DNS=${storage_dns_name}
 CP_STORAGE_LUSTRE_MOUNT=${storage_mount_name}
 %{ endif ~}
+%{ if master_node_labels != "" ~}
+CP_MASTER_NODE_LABELS=${master_node_labels}
+%{ endif ~}
 EOF

@@ -24,12 +24,12 @@ output "master_node_ssm_session_command" {
 }
 
 output "master_node_ids" {
-  description = "EC2 instance IDs of every control-plane node (index 0 is the primary master)."
+  description = "EC2 instance IDs of every master node -- i.e. every control-plane node (index 0 is the primary)."
   value       = aws_instance.master[*].id
 }
 
 output "master_node_private_ips" {
-  description = "Private IPs of every control-plane node (index 0 is the primary master)."
+  description = "Private IPs of every master node -- i.e. every control-plane node (index 0 is the primary)."
   value       = aws_instance.master[*].private_ip
 }
 
