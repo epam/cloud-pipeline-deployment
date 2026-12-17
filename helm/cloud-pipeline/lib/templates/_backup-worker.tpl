@@ -39,6 +39,8 @@ spec:
         deploy-timestamp: "{{ now | date "2006-01-02_15:04:05" }}"
       labels:
         app: cp-bkp-worker-{{ $serviceName }}
+        cloud-pipeline/cp-bkp-worker: {{ $serviceName | quote }}
+        cloud-pipeline/core-component: "Deployment"
     spec:
       {{- include "lib.imagePullSecret" $ctx | nindent 6 }}
       tolerations:
