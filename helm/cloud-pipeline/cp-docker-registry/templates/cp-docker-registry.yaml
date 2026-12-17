@@ -46,6 +46,7 @@ spec:
         deploy-timestamp: "{{ now | date "2006-01-02_15:04:05" }}"
       labels:
         cloud-pipeline/cp-docker-registry: "true"
+        cloud-pipeline/core-component: "Deployment"
     spec:
       {{- include "lib.imagePullSecret" . | nindent 6 }}
       nodeSelector:

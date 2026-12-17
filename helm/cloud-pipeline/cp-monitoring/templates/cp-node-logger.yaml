@@ -13,6 +13,7 @@ metadata:
   name: cp-node-logger
   namespace: {{ include "lib.application.namespace" . }}
   labels:
+    k8s-app: cp-node-logger
     cloud-pipeline/cp-node-logger: "true"
     cloud-pipeline/core-component: "DaemonSet"
 spec:
@@ -24,6 +25,7 @@ spec:
       annotations:
         deploy-timestamp: "{{ now | date "2006-01-02_15:04:05" }}"
       labels:
+        name: cp-node-logger
         cloud-pipeline/cp-node-logger: "true"
         cloud-pipeline/core-component: "DaemonSet"
     spec:
