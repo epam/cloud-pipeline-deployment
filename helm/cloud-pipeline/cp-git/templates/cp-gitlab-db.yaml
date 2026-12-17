@@ -30,6 +30,11 @@ spec:
     matchLabels:
       cloud-pipeline/cp-gitlab-db: "true"
   replicas: 1
+  # Recreate: pgdata is a local hostPath volume, not shared storage -- a RollingUpdate's surge pod
+  # can start on another node (or the same node) before the old one terminates, racing it for the
+  # same local Postgres data directory, or initializing a fresh empty one on a different node.
+  strategy:
+    type: Recreate
   template:
     metadata:
       labels:
