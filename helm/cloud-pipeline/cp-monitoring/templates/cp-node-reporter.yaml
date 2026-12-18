@@ -33,7 +33,7 @@ spec:
       {{- include "lib.imagePullSecret" . | nindent 6 }}
       hostPID: true
       nodeSelector:
-        beta.kubernetes.io/os: "linux"
+        kubernetes.io/os: "linux"
       tolerations:
         - key: node-role.kubernetes.io/control-plane
           operator: Exists
