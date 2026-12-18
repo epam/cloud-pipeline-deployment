@@ -1,11 +1,13 @@
 resource "aws_instance" "master" {
+  count = var.master_node_count
+
   ami                    = var.ami_id
   instance_type          = var.master_node_instance_type
   key_name               = local.key_name
-  subnet_id              = var.subnet_ids[0]
-  vpc_security_group_ids = concat(local.internal_access_sg_ids, var.external_access_security_group_ids)
+  subnet_id              = var.subnet_ids[count.index % length(var.subnet_ids)]
+  vpc_security_group_ids = concat([local.cluster_main_security_group_id], var.additional_security_group_ids)
   iam_instance_profile   = aws_iam_instance_profile.platform_main.name
-  user_data              = local.master_node_userdata
+  user_data              = count.index == 0 ? local.master_node_userdata : local.control_plane_node_userdata
 
   depends_on = [aws_efs_mount_target.shared]
 
@@ -18,8 +20,8 @@ resource "aws_instance" "master" {
   }
 
   tags = merge(local.tags, {
-    Name = "${local.resource_name_prefix}-master-node"
-    Role = "master-node"
+    Name = "${local.resource_name_prefix}-master-node-${count.index + 1}"
+    Role = count.index == 0 ? "master-node" : "control-plane-node"
   })
 }
 
@@ -30,7 +32,7 @@ resource "aws_instance" "application" {
   instance_type          = var.application_node_instance_type
   key_name               = local.key_name
   subnet_id              = var.subnet_ids[count.index % length(var.subnet_ids)]
-  vpc_security_group_ids = concat(local.internal_access_sg_ids, var.external_access_security_group_ids)
+  vpc_security_group_ids = concat([local.cluster_main_security_group_id], var.additional_security_group_ids)
   iam_instance_profile   = aws_iam_instance_profile.platform_main.name
   user_data              = local.application_node_userdata
 

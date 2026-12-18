@@ -11,7 +11,10 @@ deployment_env  = "prod"
 
 vpc_id     = "vpc-xxxxxxxxxxxxxxxxx"
 subnet_ids = ["subnet-xxxxxxxxxxxxxxxxx"]
-external_access_security_group_ids = []
+
+# Leave unset to let the module create and manage its own main security group.
+# cluster_main_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+additional_security_group_ids = []
 
 # Built via packer/aws/application_node -- see ../../../packer/README.md
 ami_id = "ami-xxxxxxxxxxxxxxxxx"

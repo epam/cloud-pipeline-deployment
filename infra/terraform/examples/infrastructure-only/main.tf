@@ -10,9 +10,10 @@ module "cluster_infrastructure" {
   deployment_name = var.deployment_name
   deployment_env  = var.deployment_env
 
-  vpc_id                             = var.vpc_id
-  subnet_ids                         = var.subnet_ids
-  external_access_security_group_ids = var.external_access_security_group_ids
+  vpc_id                         = var.vpc_id
+  subnet_ids                     = var.subnet_ids
+  cluster_main_security_group_id = var.cluster_main_security_group_id
+  additional_security_group_ids  = var.additional_security_group_ids
 
   ami_id   = var.ami_id
   key_name = var.key_name

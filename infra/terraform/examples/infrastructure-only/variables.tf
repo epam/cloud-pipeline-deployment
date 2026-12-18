@@ -20,13 +20,19 @@ variable "vpc_id" {
 
 variable "subnet_ids" {
   type        = list(string)
-  description = "Subnet IDs for the master node, application nodes and shared filesystem mount targets."
+  description = "Subnet IDs for the control-plane nodes, application nodes and shared filesystem mount targets."
 }
 
-variable "external_access_security_group_ids" {
+variable "cluster_main_security_group_id" {
+  type        = string
+  default     = null
+  description = "ID of an existing security group to use as the cluster's main security group, instead of having the module create one. Leave unset (default) to have the module create and manage it."
+}
+
+variable "additional_security_group_ids" {
   type        = list(string)
   default     = []
-  description = "Additional, pre-existing security group IDs to attach to every node (master and application), on top of the module's own internal-access security group (e.g. to allow inbound access from a corporate network or a load balancer)."
+  description = "Additional, pre-existing security group IDs to attach to every node (control-plane and application), on top of the main security group (created or supplied via cluster_main_security_group_id) (e.g. to allow inbound access from a corporate network or a load balancer)."
 }
 
 variable "ami_id" {

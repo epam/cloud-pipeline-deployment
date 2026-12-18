@@ -9,7 +9,7 @@
 # Requires the "aws" CLI to be installed and authenticated wherever `terraform apply` runs.
 locals {
   security_patch_schedule_targets = (var.enable_ssm_run_commands && var.security_patch_schedule != null) ? merge(
-    { master = aws_instance.master.id },
+    { for idx, id in aws_instance.master[*].id : "master-${idx}" => id },
     { for idx, id in aws_instance.application[*].id : "application-${idx}" => id }
   ) : {}
 
