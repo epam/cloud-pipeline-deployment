@@ -133,7 +133,7 @@ variable "worker_node_amis" {
     init_script   = optional(string, "")
   }))
   default     = []
-  description = "AMIs Cloud Pipeline launches dynamically to run pipeline jobs (built via packer/aws/worker_node, one entry per platform/instance family -- see CLAUDE.md). Populates CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC, along with subnet_ids (as the region's networks, named by availability zone) and worker_node_security_group_ids. Left empty by default, which leaves CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC as {} -- pipeline runs can't launch until this is set, by variable or by editing values.yaml directly."
+  description = "AMIs Cloud Pipeline launches dynamically to run pipeline jobs (built via packer/aws/worker_node, one entry per platform/instance family -- see AGENTS.md). Populates CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC, along with subnet_ids (as the region's networks, named by availability zone) and worker_node_security_group_ids. Left empty by default, which leaves CP_POST_DEPLOY_CLUSTER_NETWORKS_SPEC as {} -- pipeline runs can't launch until this is set, by variable or by editing values.yaml directly."
 }
 
 variable "worker_node_security_group_ids" {

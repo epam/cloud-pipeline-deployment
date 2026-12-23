@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "worktree": {
+    "baseRef": "head"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(.agents/skills/modifying-instructions/scripts/claude-md-twins.sh:*)",
+      "Bash(bash .agents/skills/modifying-instructions/scripts/claude-md-twins.sh:*)",
+      "Bash(.agents/skills/modifying-instructions/scripts/verify-instructions.sh:*)",
+      "Bash(bash .agents/skills/modifying-instructions/scripts/verify-instructions.sh:*)",
+      "Bash(git add:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)",
+      "Bash(git worktree list:*)",
+      "Bash(git worktree add:*)"
+    ],
+    "deny": [
+      "Bash(docker push:*)",
+      "Bash(aws s3 rm:*)",
+      "Bash(aws s3 mv:*)",
+      "Bash(aws s3 sync:*)",
+      "Bash(kubectl delete:*)",
+      "Bash(kubectl apply:*)",
+      "Bash(helmfile apply:*)",
+      "Bash(helmfile sync:*)",
+      "Bash(helmfile destroy:*)",
+      "Bash(./helmfile apply:*)",
+      "Bash(./helmfile sync:*)",
+      "Bash(./helmfile destroy:*)",
+      "Bash(terraform apply:*)",
+      "Bash(terraform destroy:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(secrets/**)",
+      "Read(**/*.pem)",
+      "Read(**/*.p12)",
+      "Read(**/*.pfx)",
+      "Read(**/*.key)",
+      "Read(**/*.jks)",
+      "Read(**/*.secret)",
+      "Read(helm/prerequisites/certificates/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.kube/config)",
+      "Read(~/.gnupg/**)"
+    ],
+    "ask": [
+      "Bash(git push:*)",
+      "Bash(git worktree remove:*)",
+      "Bash(gh pr comment:*)",
+      "Bash(gh pr review:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr ready:*)",
+      "Bash(gh pr edit:*)",
+      "Bash(gh issue edit:*)"
+    ]
+  }
+}

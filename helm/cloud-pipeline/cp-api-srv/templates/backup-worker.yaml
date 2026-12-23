@@ -2,6 +2,6 @@
 
 {{- if eq .Values.db.type "internal" }}
 ---
-{{- include "lib.backupWorker.deployment" (dict "context" . "serviceName" "cp-api-db" "serviceWd" "/opt/postgresql/data/bkp") }}
+{{- include "lib.backupWorker.deployment" (dict "context" . "serviceName" "cp-api-db" "serviceWd" (printf "%s/bkp" (.Values.db.dataHostPath | default "/opt/postgresql/data"))) }}
 {{- end }}
 
