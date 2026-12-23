@@ -191,7 +191,7 @@ Full reference: [`modules/cluster-infrastructure/outputs.tf`](modules/cluster-in
    ```
 
 5. Continue with [TLS/PKI prerequisites](../../README.md) and `helmfile apply` as described in the
-   root [CLAUDE.md](../../CLAUDE.md) / [helm/README.md](../../helm/README.md). Point `helmfile` at
+   root [AGENTS.md](../../AGENTS.md) / [helm/README.md](../../helm/README.md). Point `helmfile` at
    the generated file with `HELMFILE_VALUES=$(pwd)/values.yaml`.
 
 ## Design notes

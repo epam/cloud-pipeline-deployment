@@ -65,4 +65,12 @@ Thumbs.db
 *.swo
 *~
 
-.claude/
+.claude/*
+!.claude/skills
+!.claude/settings.json
+
+# ──────────────────────────────────────────────
+# Agent working state
+# ──────────────────────────────────────────────
+.agents/plans.local/
+.worktrees/
