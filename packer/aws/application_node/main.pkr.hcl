@@ -72,7 +72,7 @@ build {
   }
 
   provisioner "file" {
-    sources     = ["${path.root}/../../common/resources/config/canal.yaml.raw", "${path.root}/../../common/resources/config/kubeadm-init-config.yaml.raw"]
+    sources     = ["${path.root}/../../common/resources/config/kubeadm-init-config.yaml.raw"]
     destination = "/cp_temp/"
   }
   provisioner "file" {
@@ -106,7 +106,7 @@ build {
   provisioner "shell" {
     inline = [
       "sudo mkdir -p ${var.cloud_pipeline_deploy_dir_path}/k8s-bootstrap",
-      "sudo cp -f /cp_temp/kubeadm-init-config.yaml.raw /cp_temp/canal.yaml.raw ${var.cloud_pipeline_deploy_dir_path}/k8s-bootstrap/",
+      "sudo cp -f /cp_temp/kubeadm-init-config.yaml.raw ${var.cloud_pipeline_deploy_dir_path}/k8s-bootstrap/",
       "sudo cp -f /cp_temp/patch-coredns.sh ${var.cloud_pipeline_deploy_dir_path}/k8s-bootstrap/patch-coredns.sh",
       "sudo chmod 755 ${var.cloud_pipeline_deploy_dir_path}/k8s-bootstrap/patch-coredns.sh",
       "sudo mv /cp_temp/helm ${var.cloud_pipeline_deploy_dir_path}/helm",

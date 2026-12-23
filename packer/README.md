@@ -17,12 +17,16 @@ See [helm/README.md](../helm/README.md) for Phase 2 — PKI secrets, `values.yam
 
 ## What the build provisions
 
-1. Installs `amazon-efs-utils`, `lustre-client`, Docker 20.10.24, Helm v3.3.4, Helmfile v1.4.1,
+1. Installs `amazon-efs-utils`, `lustre-client`, Docker 20.10.24 + cri-dockerd, Helm v3.3.4, Helmfile v1.4.1,
    `helm-diff` v3.4.2, `jq`
-2. Downloads and pre-loads Docker images: Calico v3.14.1, Flannel v0.26.4, kube-proxy v1.15.4, `pause:3.1`
-3. Installs `kubeadm` and `kubelet` RPMs v1.15.4
-4. Copies the entire `helm/` directory to `/var/lib/cloud-pipeline/deploy/helm`
-5. Renders `kubeadm-init-config.yaml` and `canal.yaml` from templates
+2. Installs `kubeadm`, `kubelet` and `kubectl` RPMs v1.37.1 (from `pkgs.k8s.io`)
+3. Copies the entire `helm/` directory to `/var/lib/cloud-pipeline/deploy/helm`
+4. Renders `kubeadm-init-config.yaml` from its template, and downloads the upstream Calico v3.33.0 canal
+   manifest (pinned by sha256 in `common/scripts/install_kubernetes.sh`), setting its Flannel network to
+   `CP_KUBE_FLANNEL_CIDR` to produce `canal.yaml`. Canal = Flannel v0.24.4 (VXLAN pod networking) + Calico
+   (NetworkPolicy only)
+5. Pre-pulls Docker images: the core control-plane images (`kubeadm config images pull`) and every image
+   referenced in `canal.yaml`
 6. Installs `k8s-first-boot.service` (runs once on first boot) and `kube-join-watcher.service`
 7. Writes the `bootstrap.env` skeleton to `/var/lib/cloud-pipeline/deploy/k8s-bootstrap/bootstrap.env`
 

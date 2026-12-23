@@ -10,6 +10,8 @@ fi
 _CP_BUILD_VERSION=$(tr -d '[:space:]' < "${CLOUD_PIPELINE_DISTRO_DIR}/helm/CP_BUILD_VERSION.txt")
 _K8S_VERSION="1.37.1"
 _K8S_MINOR="1.37"
+_CALICO_VERSION="v3.33.0"
+_CALICO_CANAL_SHA256="07cb3eaab0cd11c96e6c223c02fc7651c6fc1283337004973ee763d81c2d14e7"
 _CRI_SOCKET="unix:///run/cri-dockerd.sock"
 
 # kubelet/kubeadm/kubectl/cri-tools from the official public Kubernetes community package repo
@@ -31,7 +33,7 @@ systemctl enable kubelet
 systemctl start cri-docker.socket
 systemctl start kubelet
 
-for _bootstrap in kubeadm-init-config.yaml.raw canal.yaml.raw; do
+for _bootstrap in kubeadm-init-config.yaml.raw; do
   if [ ! -f "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap}" ]; then
     echo "ERROR: missing ${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap} (Packer file provisioner failed?)" >&2
     exit 1
@@ -41,7 +43,14 @@ export CP_KUBE_FLANNEL_CIDR="${CP_KUBE_FLANNEL_CIDR:-10.244.0.0/16}"
 export CP_KUBE_NODE_CIDR_MASK="${CP_KUBE_NODE_CIDR_MASK:-26}"
 export CP_KUBE_KUBELET_PORT="${CP_KUBE_KUBELET_PORT:-10250}"
 envsubst '${CP_KUBE_FLANNEL_CIDR} ${CP_KUBE_KUBELET_PORT} ${CP_KUBE_NODE_CIDR_MASK}' < "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/kubeadm-init-config.yaml.raw" > "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/kubeadm-init-config.yaml"
-envsubst '${CP_KUBE_FLANNEL_CIDR}' < "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/canal.yaml.raw" > "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/canal.yaml"
+
+# Upstream canal manifest, pinned by version + checksum (bump both together when upgrading Calico)
+_CANAL_RAW="${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/canal.yaml.raw"
+curl -fsSL "https://raw.githubusercontent.com/projectcalico/calico/${_CALICO_VERSION}/manifests/canal.yaml" -o "$_CANAL_RAW"
+echo "${_CALICO_CANAL_SHA256}  ${_CANAL_RAW}" | sha256sum -c -
+# upstream hardcodes the flannel network as 10.244.0.0/16
+sed 's#"Network": "10.244.0.0/16"#"Network": "'"${CP_KUBE_FLANNEL_CIDR}"'"#' "$_CANAL_RAW" > "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/canal.yaml"
+grep -qF "\"Network\": \"${CP_KUBE_FLANNEL_CIDR}\"" "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/canal.yaml" || { echo "ERROR: failed to set flannel network in canal.yaml" >&2; exit 1; }
 
 chmod +x "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/patch-coredns.sh"
 
