@@ -1,5 +1,5 @@
 # Renders a full Cloud Pipeline helm/values.yaml from this infrastructure's values -- see
-# ../../CLAUDE.md and ../../../helm/README.md for what each value configures.
+# ../../AGENTS.md and ../../../helm/README.md for what each value configures.
 locals {
   idp_enabled       = var.idp_host != null
   share_srv_enabled = var.share_srv_host != null

@@ -2,7 +2,7 @@
 # Validation for the cp-cluster-ssh-key prerequisite.
 # Reads VALUES_JSON from env. Outputs ERROR:/WARNING: lines to stdout.
 # cp-api-srv (always deployed) mounts this secret at /etc/cp_ssh and will not start without it --
-# see helm/prerequisites/create-cp-cluster-ssh-key-secret.sh and CLAUDE.md's
+# see helm/prerequisites/create-cp-cluster-ssh-key-secret.sh and AGENTS.md's
 # "Prerequisite: cluster SSH key secret".
 
 function add_error   { printf 'ERROR: %s\n' "$1"; }

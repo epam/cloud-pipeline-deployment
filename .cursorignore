@@ -1,0 +1,12 @@
+# Paths agents must not read. Each shape is also in .gitignore and in .claude/settings.json
+# permissions.deny — see the modifying-instructions skill.
+.env
+.env.*
+secrets/
+*.pem
+*.p12
+*.pfx
+*.key
+*.jks
+*.secret
+helm/prerequisites/certificates/
