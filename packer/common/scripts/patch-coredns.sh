@@ -10,7 +10,9 @@
 #                                                 node carrying at least one of them.
 #                                         Default: node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
 #   --dns-hosts-sync-image-version <ver>  Cloud Pipeline build version for the dns-hosts-sync image.
-#                                         Default: 0.17
+#                                         Needs a version carrying epam/cloud-pipeline#5187 (CoreDNS
+#                                         support); earlier ones only work with dnsmasq/kube-dns.
+#                                         Default: 0.26
 #
 # Examples:
 #   patch-coredns.sh
@@ -18,13 +20,13 @@
 #   patch-coredns.sh --node-selector-label node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
 #   patch-coredns.sh --node-selector-label=kubernetes.io/hostname=my-node
 #   patch-coredns.sh --node-selector-label kubernetes.io/hostname=my-node
-#   patch-coredns.sh --dns-hosts-sync-image-version 0.17
+#   patch-coredns.sh --dns-hosts-sync-image-version 0.26
 
 set -e
 
 _parse_args() {
   _COREDNS_NODE_SELECTOR_LABEL="node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane="
-  _DNS_HOSTS_SYNC_IMAGE_VERSION="0.17"
+  _DNS_HOSTS_SYNC_IMAGE_VERSION="0.26"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --node-selector-label=*)          _COREDNS_NODE_SELECTOR_LABEL="${1#*=}" ;;
@@ -83,10 +85,11 @@ else
 fi
 
 # Wire up:
-#  - a "custom-hosts" emptyDir, merged every 5s from the static cp-dnsmasq-hosts ConfigMap and the
-#    dynamic per-pod hosts written by the "pods" sidecar, and read by CoreDNS's hosts plugin
-#    (which only accepts a single file, unlike dnsmasq's --hostsdir, hence the merge step).
-#  - the "pods" sidecar (unchanged dns-hosts-sync image/entrypoint) writing dynamic entries.
+#  - a "pods" emptyDir, written by the "pods" sidecar (dns-hosts-sync, in CoreDNS mode) with the
+#    static cp-dnsmasq-hosts ConfigMap entries first and the dynamic per-pod hosts after, into the
+#    one file CoreDNS's hosts plugin reads (it only accepts a single file, unlike dnsmasq's
+#    --hostsdir). No merger container needed: the sidecar does this itself (epam/cloud-pipeline#5187).
+#  - the coredns container reading that file read-only.
 kubectl patch deployment coredns \
             --namespace kube-system \
             --type='json' \
@@ -112,18 +115,10 @@ kubectl patch deployment coredns \
                     },
                     {
                         \"op\": \"add\",
-                        \"path\": \"/spec/template/spec/volumes/-\",
-                        \"value\": {
-                            \"emptyDir\": {},
-                            \"name\": \"cp-coredns-custom-hosts\"
-                        }
-                    },
-                    {
-                        \"op\": \"add\",
                         \"path\": \"/spec/template/spec/containers/0/volumeMounts/-\",
                         \"value\": {
-                            \"mountPath\": \"/etc/coredns/custom-hosts\",
-                            \"name\": \"cp-coredns-custom-hosts\",
+                            \"mountPath\": \"/etc/hosts.d/pods\",
+                            \"name\": \"cp-dnsmasq-pods\",
                             \"readOnly\": true
                         }
                     },
@@ -138,53 +133,39 @@ kubectl patch deployment coredns \
                             \"image\": \"${_DNS_HOSTS_SYNC_IMAGE}\",
                             \"imagePullPolicy\": \"IfNotPresent\",
                             \"name\": \"pods\",
+                            \"env\": [
+                                {
+                                    \"name\": \"CP_DNSMASQ_SYNC_DNS_SERVER\",
+                                    \"value\": \"coredns\"
+                                },
+                                {
+                                    \"name\": \"CP_DNSMASQ_SYNC_STATIC_HOSTS_FILE\",
+                                    \"value\": \"/etc/hosts.d/static/hosts\"
+                                }
+                            ],
                             \"volumeMounts\": [
                                 {
                                     \"mountPath\": \"/etc/hosts.d/pods\",
                                     \"name\": \"cp-dnsmasq-pods\"
-                                }
-                            ]
-                        }
-                    },
-                    {
-                        \"op\": \"add\",
-                        \"path\": \"/spec/template/spec/containers/-\",
-                        \"value\": {
-                            \"command\": [
-                                \"sh\",
-                                \"-c\",
-                                \"while true; do { cat /etc/hosts.d/static/hosts; echo; cat /etc/hosts.d/pods/hosts; } 2>/dev/null > /etc/coredns/custom-hosts/hosts.new; mv /etc/coredns/custom-hosts/hosts.new /etc/coredns/custom-hosts/hosts; sleep 5; done\"
-                            ],
-                            \"image\": \"busybox:1.36\",
-                            \"imagePullPolicy\": \"IfNotPresent\",
-                            \"name\": \"hosts-merger\",
-                            \"volumeMounts\": [
+                                },
                                 {
                                     \"mountPath\": \"/etc/hosts.d/static\",
                                     \"name\": \"cp-dnsmasq-hosts\",
                                     \"readOnly\": true
-                                },
-                                {
-                                    \"mountPath\": \"/etc/hosts.d/pods\",
-                                    \"name\": \"cp-dnsmasq-pods\",
-                                    \"readOnly\": true
-                                },
-                                {
-                                    \"mountPath\": \"/etc/coredns/custom-hosts\",
-                                    \"name\": \"cp-coredns-custom-hosts\"
                                 }
                             ]
                         }
                     }
                 ]"
 
-# Add a "hosts" block to the Corefile so names from the merged file above resolve, falling
+# Add a "hosts" block to the Corefile so names from the sidecar's file above resolve, falling
 # through to the normal kubernetes/forward chain for everything else. Plugin execution order in
 # CoreDNS is fixed internally (by plugin.cfg), so where this line sits in the file doesn't matter.
+# ttl is kept low since pod IPs get reused, unlike the plugin's 3600s default.
 _COREFILE=$(kubectl get configmap coredns --namespace kube-system -o jsonpath='{.data.Corefile}')
-if ! grep -q 'hosts /etc/coredns/custom-hosts/hosts' <<< "$_COREFILE"; then
+if ! grep -q 'hosts /etc/hosts.d/pods/hosts' <<< "$_COREFILE"; then
   _PATCHED_COREFILE=$(awk '
-    /{/ && !done { print; print "    hosts /etc/coredns/custom-hosts/hosts {"; print "        ttl 5"; print "        fallthrough"; print "    }"; done=1; next }
+    /{/ && !done { print; print "    hosts /etc/hosts.d/pods/hosts {"; print "        ttl 5"; print "        fallthrough"; print "    }"; done=1; next }
     { print }
   ' <<< "$_COREFILE")
   kubectl create configmap coredns --namespace kube-system \
