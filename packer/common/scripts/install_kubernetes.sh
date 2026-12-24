@@ -33,12 +33,11 @@ systemctl enable kubelet
 systemctl start cri-docker.socket
 systemctl start kubelet
 
-for _bootstrap in kubeadm-init-config.yaml.raw; do
-  if [ ! -f "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap}" ]; then
-    echo "ERROR: missing ${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap} (Packer file provisioner failed?)" >&2
-    exit 1
-  fi
-done
+_bootstrap="kubeadm-init-config.yaml.raw"
+if [ ! -f "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap}" ]; then
+  echo "ERROR: missing ${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap} (Packer file provisioner failed?)" >&2
+  exit 1
+fi
 export CP_KUBE_FLANNEL_CIDR="${CP_KUBE_FLANNEL_CIDR:-10.244.0.0/16}"
 export CP_KUBE_NODE_CIDR_MASK="${CP_KUBE_NODE_CIDR_MASK:-26}"
 export CP_KUBE_KUBELET_PORT="${CP_KUBE_KUBELET_PORT:-10250}"
