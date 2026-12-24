@@ -7,7 +7,10 @@ deployment_env  = "prod"
 
 vpc_id     = "vpc-xxxxxxxxxxxxxxxxx"
 subnet_ids = ["subnet-xxxxxxxxxxxxxxxxx"]
-external_access_security_group_ids = []
+
+# Leave unset to let the module create and manage its own main security group.
+# cluster_main_security_group_id = "sg-xxxxxxxxxxxxxxxxx"
+additional_security_group_ids = []
 
 # Built via packer/aws/application_node -- see ../../../packer/README.md
 ami_id = "ami-xxxxxxxxxxxxxxxxx"
@@ -15,7 +18,13 @@ ami_id = "ami-xxxxxxxxxxxxxxxxx"
 # Leave unset to let the module generate a key pair for you.
 # key_name = "my-existing-key-pair"
 
-master_node_instance_type      = "m6i.2xlarge"
+master_node_instance_type = "m6i.2xlarge"
+# master_node_count = 1 is a single-master cluster (default). Master node is this module's term
+# for a control-plane node. Set to an odd number >= 3 (e.g. 3) for a highly-available control
+# plane fronted by an internal NLB. There are only two node roles in this module -- master and
+# application -- and every master node runs the full set of Cloud Pipeline services by default
+# (see master_node_labels in the module), so size master_node_instance_type accordingly.
+master_node_count = 1
 application_node_instance_type = "m5.xlarge"
 application_node_count         = 0
 

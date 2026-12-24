@@ -6,14 +6,16 @@ module "cluster_infrastructure" {
   deployment_name = var.deployment_name
   deployment_env  = var.deployment_env
 
-  vpc_id                             = var.vpc_id
-  subnet_ids                         = var.subnet_ids
-  external_access_security_group_ids = var.external_access_security_group_ids
+  vpc_id                         = var.vpc_id
+  subnet_ids                     = var.subnet_ids
+  cluster_main_security_group_id = var.cluster_main_security_group_id
+  additional_security_group_ids  = var.additional_security_group_ids
 
   ami_id   = var.ami_id
   key_name = var.key_name
 
   master_node_instance_type      = var.master_node_instance_type
+  master_node_count              = var.master_node_count
   application_node_instance_type = var.application_node_instance_type
   application_node_count         = var.application_node_count
 
@@ -40,7 +42,7 @@ module "helm_values" {
 
   aws_region                  = var.aws_region
   deployment_id               = module.cluster_infrastructure.deployment_id
-  master_node_private_ip      = module.cluster_infrastructure.master_node_private_ip
+  master_node_private_ip      = module.cluster_infrastructure.control_plane_host
   kms_key_arn                 = module.cluster_infrastructure.kms_key_arn
   ssh_key_name                = module.cluster_infrastructure.ssh_key_name
   s3_via_sts_role_arn         = module.cluster_infrastructure.s3_via_sts_role_arn
@@ -61,6 +63,9 @@ module "helm_values" {
 
   docker_tools = var.docker_tools
 
-  worker_node_amis               = var.worker_node_amis
-  worker_node_security_group_ids = var.worker_node_security_group_ids
+  worker_node_amis = var.worker_node_amis
+  # Defaults to the cluster's own main security group when unset, so worker/run nodes can reach
+  # the cluster (control-plane API server, shared storage) even without an explicit override --
+  # see the variable's own description.
+  worker_node_security_group_ids = coalesce(var.worker_node_security_group_ids, [module.cluster_infrastructure.cluster_main_security_group_id])
 }
