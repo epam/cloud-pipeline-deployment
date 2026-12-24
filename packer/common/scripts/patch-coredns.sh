@@ -1,32 +1,30 @@
 #!/usr/bin/env bash
 
 # Usage:
-#   patch-coredns.sh [OPTIONS]
+#   patch-coredns.sh --dns-hosts-sync-image-version <ver> [OPTIONS]
 #
 # Options:
+#   --dns-hosts-sync-image-version <ver>  Cloud Pipeline build version for the dns-hosts-sync image.
+#                                         Required: called from k8s-first-boot.sh with the AMI's
+#                                         own build version; no sane default exists for any other caller.
 #   --node-selector-label <label>[,<label>...]   One or more key=value node labels for coredns
 #                                                 pod scheduling.Two or more, comma-separated, are OR'd via node
 #                                                 affinity instead -- coredns can schedule on any
 #                                                 node carrying at least one of them.
 #                                         Default: node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
-#   --dns-hosts-sync-image-version <ver>  Cloud Pipeline build version for the dns-hosts-sync image.
-#                                         Needs a version carrying epam/cloud-pipeline#5187 (CoreDNS
-#                                         support); earlier ones only work with dnsmasq/kube-dns.
-#                                         Default: 0.26
 #
 # Examples:
-#   patch-coredns.sh
-#   patch-coredns.sh --node-selector-label node-role.kubernetes.io/master=
-#   patch-coredns.sh --node-selector-label node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
-#   patch-coredns.sh --node-selector-label=kubernetes.io/hostname=my-node
-#   patch-coredns.sh --node-selector-label kubernetes.io/hostname=my-node
 #   patch-coredns.sh --dns-hosts-sync-image-version 0.26
+#   patch-coredns.sh --dns-hosts-sync-image-version 0.26 --node-selector-label node-role.kubernetes.io/master=
+#   patch-coredns.sh --dns-hosts-sync-image-version 0.26 --node-selector-label node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane=
+#   patch-coredns.sh --dns-hosts-sync-image-version=0.26 --node-selector-label=kubernetes.io/hostname=my-node
+#   patch-coredns.sh --dns-hosts-sync-image-version 0.26 --node-selector-label kubernetes.io/hostname=my-node
 
 set -e
 
 _parse_args() {
   _COREDNS_NODE_SELECTOR_LABEL="node-role.kubernetes.io/master=,node-role.kubernetes.io/control-plane="
-  _DNS_HOSTS_SYNC_IMAGE_VERSION="0.26"
+  _DNS_HOSTS_SYNC_IMAGE_VERSION=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --node-selector-label=*)          _COREDNS_NODE_SELECTOR_LABEL="${1#*=}" ;;
@@ -37,6 +35,10 @@ _parse_args() {
     esac
     shift
   done
+  if [ -z "$_DNS_HOSTS_SYNC_IMAGE_VERSION" ]; then
+    echo "ERROR: --dns-hosts-sync-image-version is required" >&2
+    exit 1
+  fi
   _DNS_HOSTS_SYNC_IMAGE="quay.io/lifescience/cloud-pipeline:dns-hosts-sync-${_DNS_HOSTS_SYNC_IMAGE_VERSION}"
 }
 
@@ -88,7 +90,7 @@ fi
 #  - a "pods" emptyDir, written by the "pods" sidecar (dns-hosts-sync, in CoreDNS mode) with the
 #    static cp-dnsmasq-hosts ConfigMap entries first and the dynamic per-pod hosts after, into the
 #    one file CoreDNS's hosts plugin reads (it only accepts a single file, unlike dnsmasq's
-#    --hostsdir). No merger container needed: the sidecar does this itself (epam/cloud-pipeline#5187).
+#    --hostsdir). No merger container needed: the sidecar does this itself.
 #  - the coredns container reading that file read-only.
 kubectl patch deployment coredns \
             --namespace kube-system \
