@@ -33,12 +33,11 @@ systemctl enable kubelet
 systemctl start cri-docker.socket
 systemctl start kubelet
 
-for _bootstrap in kubeadm-init-config.yaml.raw; do
-  if [ ! -f "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap}" ]; then
-    echo "ERROR: missing ${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap} (Packer file provisioner failed?)" >&2
-    exit 1
-  fi
-done
+_bootstrap="kubeadm-init-config.yaml.raw"
+if [ ! -f "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap}" ]; then
+  echo "ERROR: missing ${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/${_bootstrap} (Packer file provisioner failed?)" >&2
+  exit 1
+fi
 export CP_KUBE_FLANNEL_CIDR="${CP_KUBE_FLANNEL_CIDR:-10.244.0.0/16}"
 export CP_KUBE_NODE_CIDR_MASK="${CP_KUBE_NODE_CIDR_MASK:-26}"
 export CP_KUBE_KUBELET_PORT="${CP_KUBE_KUBELET_PORT:-10250}"
@@ -63,9 +62,8 @@ grep -oE 'image: [^[:space:]]+' "${CLOUD_PIPELINE_DISTRO_DIR}/k8s-bootstrap/cana
   docker pull "$_image" || { echo "ERROR: failed to pull CNI image $_image"; exit 1; }
 done
 
-# cp-dns-hosts-sync sidecar images used by patch-coredns.sh; not fatal at build time since the
+# cp-dns-hosts-sync sidecar image used by patch-coredns.sh; not fatal at build time since the
 # exact dns-hosts-sync tag is only known once CP_BUILD_VERSION is substituted at first boot.
-docker pull "busybox:1.36" || echo "WARNING: failed to pre-pull busybox:1.36" >&2
 docker pull "quay.io/lifescience/cloud-pipeline:dns-hosts-sync-${_CP_BUILD_VERSION}" || echo "WARNING: failed to pre-pull dns-hosts-sync-${_CP_BUILD_VERSION}" >&2
 
 # Configure the node via EC2 user data by appending to bootstrap.env:
