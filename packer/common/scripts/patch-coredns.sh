@@ -153,7 +153,7 @@ kubectl patch deployment coredns \
                             \"command\": [
                                 \"sh\",
                                 \"-c\",
-                                \"while true; do cat /etc/hosts.d/static/hosts /etc/hosts.d/pods/pods 2>/dev/null > /etc/coredns/custom-hosts/hosts.new; mv /etc/coredns/custom-hosts/hosts.new /etc/coredns/custom-hosts/hosts; sleep 5; done\"
+                                \"while true; do { cat /etc/hosts.d/static/hosts; echo; cat /etc/hosts.d/pods/hosts; } 2>/dev/null > /etc/coredns/custom-hosts/hosts.new; mv /etc/coredns/custom-hosts/hosts.new /etc/coredns/custom-hosts/hosts; sleep 5; done\"
                             ],
                             \"image\": \"busybox:1.36\",
                             \"imagePullPolicy\": \"IfNotPresent\",
@@ -184,7 +184,7 @@ kubectl patch deployment coredns \
 _COREFILE=$(kubectl get configmap coredns --namespace kube-system -o jsonpath='{.data.Corefile}')
 if ! grep -q 'hosts /etc/coredns/custom-hosts/hosts' <<< "$_COREFILE"; then
   _PATCHED_COREFILE=$(awk '
-    /{/ && !done { print; print "    hosts /etc/coredns/custom-hosts/hosts {"; print "        fallthrough"; print "    }"; done=1; next }
+    /{/ && !done { print; print "    hosts /etc/coredns/custom-hosts/hosts {"; print "        ttl 5"; print "        fallthrough"; print "    }"; done=1; next }
     { print }
   ' <<< "$_COREFILE")
   kubectl create configmap coredns --namespace kube-system \
