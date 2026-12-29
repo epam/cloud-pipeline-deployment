@@ -5,6 +5,17 @@
 {{- $imageVersion := required "buildVersion must be set (set general.buildVersion in values.yaml. You also can override specific value with image.buildVersion value for each service pod)" (coalesce .Values.image.buildVersion .Values.buildVersion "") -}}
 {{- $imageRef = printf "%s:%s-%s" .Values.image.repository .Values.image.tag $imageVersion -}}
 {{- end -}}
+{{/* Mirrors hook-patch-config-global-git.yaml's CP_GITLAB_INTERNAL_HOST default, so the probe's Host
+     header matches external_url -- GitLab 404s /-/readiness etc. for a Host it doesn't recognize. */}}
+{{- $internalHost := .Values.service.host.internal | default "" | toString | trim -}}
+{{- if eq $internalHost "" -}}
+{{- $externalHost := .Values.service.host.external | default "" | toString | trim -}}
+{{- if ne $externalHost "" -}}
+{{- $internalHost = $externalHost -}}
+{{- else -}}
+{{- $internalHost = printf "cp-git.%s.svc.cluster.local" (include "lib.application.namespace" .) -}}
+{{- end -}}
+{{- end -}}
 {{ include "lib.patchDNSJob" . }}
 ---
 apiVersion: v1
@@ -96,24 +107,22 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - containerPort: {{ .Values.service.port.internal }}
+          env:
+            - name: CP_GITLAB_HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
           envFrom:
             - configMapRef:
                 name: cp-config-global
-          # /-/health never redirects to the SAML IdP (unlike "/"), so it is safe to probe before SSO is configured/reachable.
-          startupProbe:
-            httpGet:
-              path: /-/health
-              port: {{ .Values.service.port.internal }}
-              scheme: HTTPS
-            periodSeconds: 10
-            failureThreshold: 60
-          # /-/readiness checks DB/Redis/Gitaly connectivity; no livenessProbe, so a transient dependency blip
-          # only pulls the pod out of the Service instead of restarting the (slow to reboot) container.
           readinessProbe:
             httpGet:
               path: /-/readiness
               port: {{ .Values.service.port.internal }}
               scheme: HTTPS
+              httpHeaders:
+                - name: Host
+                  value: {{ $internalHost }}
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
