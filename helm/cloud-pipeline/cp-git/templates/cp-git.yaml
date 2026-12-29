@@ -99,6 +99,24 @@ spec:
           envFrom:
             - configMapRef:
                 name: cp-config-global
+          # /-/health never redirects to the SAML IdP (unlike "/"), so it is safe to probe before SSO is configured/reachable.
+          startupProbe:
+            httpGet:
+              path: /-/health
+              port: {{ .Values.service.port.internal }}
+              scheme: HTTPS
+            periodSeconds: 10
+            failureThreshold: 60
+          # /-/readiness checks DB/Redis/Gitaly connectivity; no livenessProbe, so a transient dependency blip
+          # only pulls the pod out of the Service instead of restarting the (slow to reboot) container.
+          readinessProbe:
+            httpGet:
+              path: /-/readiness
+              port: {{ .Values.service.port.internal }}
+              scheme: HTTPS
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           volumeMounts:
             - mountPath: /var/log/gitlab
               name: git-logs

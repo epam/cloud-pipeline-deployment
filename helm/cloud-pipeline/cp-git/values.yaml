@@ -33,6 +33,10 @@ gitSync:
 
 config:
   CP_GITLAB_CERT_DIR: /opt/gitlab/pki
+  # CIDR(s) allowed to call GitLab's /-/readiness, /-/liveness, /-/metrics (gitlab_rails['monitoring_whitelist']).
+  # Needed for the readinessProbe/startupProbe below. Empty = falls back to CP_KUBE_FLANNEL_CIDR (the cluster's
+  # pod network), which covers the kubelet's probe traffic.
+  CP_GITLAB_MONITORING_WHITELIST: ""
   CP_GITLAB_SSO_ENDPOINT_ID: ""  # SAML EntityID for GitLab SP, e.g. https://<gitlab-host>/users/saml/metadata
   CP_GITLAB_SSO_TARGET_URL: "" #Sets idp_sso_target_url value of the gitlab.rb
   CP_GITLAB_SSO_TARGET_URL_TRAIL: "" # Allows to add a trailing part to the idp_sso_target_url

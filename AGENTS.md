@@ -417,6 +417,9 @@ the full manifest directory is the superset.
 - `edge.externalIP` — Public IP of the edge node (used in DNS and run endpoints)
 - `git.enabled` — Deploy GitLab (true/false); also controls whether `cp-edge` waits on `cp-git`
 - `git.gitlabReader.enabled` — Deploy GitLab Reader sidecar (true by default); provides git content browsing API
+- `git.config.CP_GITLAB_MONITORING_WHITELIST` — CIDR(s) allowed to call GitLab's `/-/readiness`/`/-/liveness`/`/-/metrics`
+  (`gitlab_rails['monitoring_whitelist']`), needed so `cp-git`'s `readinessProbe`/`startupProbe` get a real answer instead
+  of a `401`; empty (default) falls back to `CP_KUBE_FLANNEL_CIDR`, the cluster's pod network
 - `search.enabled` — Deploy search stack (false by default)
 - `billing.enabled` — Deploy billing agent (true by default)
 - `notifier.enabled` — Deploy email/Azure notifier (false by default)
