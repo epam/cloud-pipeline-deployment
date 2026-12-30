@@ -62,5 +62,5 @@ module "helm_values" {
   docker_tools = var.docker_tools
 
   worker_node_amis               = var.worker_node_amis
-  worker_node_security_group_ids = var.worker_node_security_group_ids
+  worker_node_security_group_ids = coalesce(var.worker_node_security_group_ids, module.cluster_infrastructure.security_group_ids)
 }

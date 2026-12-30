@@ -417,6 +417,10 @@ the full manifest directory is the superset.
 - `edge.externalIP` — Public IP of the edge node (used in DNS and run endpoints)
 - `git.enabled` — Deploy GitLab (true/false); also controls whether `cp-edge` waits on `cp-git`
 - `git.gitlabReader.enabled` — Deploy GitLab Reader sidecar (true by default); provides git content browsing API
+- `git.config.CP_GITLAB_MONITORING_WHITELIST` — CIDR(s) allowed to call GitLab's `/-/readiness`/`/-/liveness`/`/-/metrics`
+  (`gitlab_rails['monitoring_whitelist']`), needed so `cp-git`'s `readinessProbe` gets a real answer instead of a
+  `404` (GitLab hides these endpoints as 404 for non-whitelisted callers); kubelet probes from the node's own IP,
+  not a pod IP, so empty (default) falls back to loopback plus the pod's own node IP (via `status.hostIP`)
 - `search.enabled` — Deploy search stack (false by default)
 - `billing.enabled` — Deploy billing agent (true by default)
 - `notifier.enabled` — Deploy email/Azure notifier (false by default)
